@@ -4,9 +4,9 @@ use crate::focus::{Focusable, use_page_scroller, use_scroller};
 use crate::home::button;
 use crate::motion::busy;
 use crate::{Ctx, debug, update};
-use crate::theme::{Look, theme};
+use crate::theme::theme;
 
-/// App settings: the look (Netflix or Stremio, synced with the account) and updates.
+/// App settings: the theme (synced with the account) and updates.
 #[derive(PartialEq)]
 pub struct Settings;
 
@@ -15,7 +15,6 @@ impl Component for Settings {
         let ctx = use_consume::<Ctx>();
         let page = use_scroller();
         use_page_scroller(page);
-        let current = *ctx.look.read();
         let phone = crate::theme::phone();
         let mut checking = use_state(|| false);
         let mut found = use_state(|| None::<String>);
@@ -37,22 +36,6 @@ impl Component for Settings {
                 });
             }
         };
-        let option = |look: Look, name: &'static str| {
-            let (ctx, on) = (ctx.clone(), look == current);
-            Focusable {
-                radius: 6.,
-                ..Focusable::new(
-                    rect()
-                        .padding(Gaps::new(8., 18., 8., 18.))
-                        .corner_radius(6.)
-                        .maybe(on, |el| el.background((255, 255, 255)))
-                        .child(label().text(name).font_size(14.).font_weight(FontWeight::BOLD).color(if on { (0, 0, 0) } else { theme().muted })),
-                    move |()| ctx.set_look(look),
-                )
-            }
-            .into_element()
-        };
-
         let mut tab = use_state(|| 0u8);
         let features = *tab.read() == 1;
         let tab_pill = |which: u8, name: &'static str| {
@@ -90,41 +73,13 @@ impl Component for Settings {
                     )
                     .maybe(features, |el| {
                         el.child(privacy("auto_skip_intro", false, "Skip intros and credits automatically", "Jumps past intros, and starts the next episode 10 seconds into the credits, when the video marks them. Off: Skip Intro and Next Episode buttons show instead."))
-                            .child(privacy("hide_animation", false, "Hide animation", "Leaves animated films and series (other than anime) out of For You, Because you watched, Trending and the Movies and Series pages. Search still finds them."))
+                            .child(privacy("hide_animation", false, "Hide animation", "Leaves animated films and series (other than anime) out of For You, Trending and the Movies and Series pages. Search still finds them."))
                             .child(privacy("hide_anime", false, "Hide anime", "Leaves Japanese animation out of the same places. Search still finds it."))
                             .child(privacy("offer_smaller", true, "Offer a smaller version on slow connections", "When a stream stalls 3 times, the player shows a button that continues in a smaller version sized to your connection's speed. Not in Watch Together."))
                     })
                     .maybe(!features, |el| { el
                     .child(label().text("APPEARANCE").font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.)))
-                    .child(
-                        rect()
-                            .width(Size::fill())
-                            .max_width(Size::px(720.))
-                            .padding(Gaps::new_all(18.))
-                            .maybe(!phone, |el| el.horizontal())
-                            .content(Content::Flex)
-                            .cross_align(if phone { Alignment::Start } else { Alignment::Center })
-                            .spacing(12.)
-                            .corner_radius(theme().radius)
-                            .background(theme().surface)
-                            .child(
-                                rect()
-                                    .width(if phone { Size::fill() } else { Size::flex(1.) })
-                                    .spacing(4.)
-                                    .child(label().text("Theme").font_size(16.).font_weight(FontWeight::BOLD))
-                                    .child(label().text("Netflix: top bar and featured titles. Stremio: sidebar and titled posters.").font_size(13.).color(theme().muted)),
-                            )
-                            .child(
-                                rect()
-                                    .horizontal()
-                                    .padding(Gaps::new_all(3.))
-                                    .spacing(3.)
-                                    .corner_radius(8.)
-                                    .background(theme().raised)
-                                    .child(option(Look::Netflix, "Netflix"))
-                                    .child(option(Look::Stremio, "Stremio")),
-                            ),
-                    )
+                    .child(crate::themes::picker(&ctx))
                     .child(label().text("UPDATES").font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.)))
                     .child(
                         rect()

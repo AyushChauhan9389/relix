@@ -27,6 +27,7 @@ mod library;
 mod motion;
 mod mpv;
 mod my_list;
+mod themes;
 mod net;
 mod player;
 mod player_ui;
@@ -62,6 +63,7 @@ use together::Friends;
 use focus::{Dir, Registry};
 use home::{Home, Row};
 use my_list::MyList;
+use themes::ThemeEditor;
 use downloads_page::Downloads;
 use search::Search;
 use settings::Settings;
@@ -538,9 +540,11 @@ pub struct Ctx {
     /// The player's open menu (subtitles, speed), if any.
     pub player_menu: State<Option<player_ui::Menu>>,
     pub fullscreen: State<bool>,
-    /// Netflix or Stremio look (synced setting).
+    /// The theme's layout: Netflix (top bar) or Stremio (sidebar).
     pub look: State<Look>,
-    /// Freya's built-in widget colours, following the look.
+    /// The theme in use: its id (a built-in's, or one of the viewer's own) and what it looks like.
+    pub theme: State<(String, theme::Custom)>,
+    /// Freya's built-in widget colours, following the theme.
     pub widgets: State<Theme>,
     /// A downloaded update waiting for a restart.
     pub update: State<Option<update::Ready>>,
@@ -580,22 +584,47 @@ impl Ctx {
         self.sync_soon();
     }
 
-    /// Switches the look and syncs the choice.
-    pub fn set_look(&self, look: Look) {
-        if let Err(e) = self.store.put(&self.profile, "settings", "look", &look) {
+    /// The viewer's own themes by id, oldest first (deleting one writes `null`, so it can sync).
+    pub fn custom_themes(&self) -> Vec<(String, theme::Custom)> {
+        self.store.list::<Option<theme::Custom>>(&self.profile, "themes").unwrap_or_default().into_iter().filter_map(|(id, t)| Some((id, t?))).collect()
+    }
+
+    /// Switches to a theme (a built-in's id, or one of the viewer's own) and syncs the choice.
+    pub fn set_theme(&self, id: &str) {
+        let (id, t) = theme::resolve(id, *self.look.peek(), |id| self.store.get::<Option<theme::Custom>>(&self.profile, "themes", id).ok().flatten().flatten());
+        // "look" too: versions before themes read only it, and get the theme's layout.
+        if let Err(e) = self.store.put(&self.profile, "settings", "theme", &id).and_then(|()| self.store.put(&self.profile, "settings", "look", &t.layout)) {
             crate::log!("saving setting: {e}");
         }
-        self.show_look(look);
+        self.show_theme();
         self.sync_soon();
     }
 
-    /// Applies a look without saving it (e.g. synced from another device).
-    pub fn show_look(&self, look: Look) {
-        let (mut current, mut widgets) = (self.look, self.widgets);
-        if *current.peek() != look {
-            theme::set_look(look);
-            widgets.set(theme::widgets(look));
-            current.set(look);
+    /// Saves one of the viewer's own themes (`None` deletes it) and syncs it; the app follows if it's the one in use.
+    pub fn save_theme(&self, id: &str, t: Option<&theme::Custom>) {
+        if let Err(e) = self.store.put(&self.profile, "themes", id, &t) {
+            crate::log!("saving theme: {e}");
+        }
+        if self.theme.peek().0 == id {
+            match t {
+                // Its layout may have changed.
+                Some(_) => self.set_theme(id),
+                None => self.set_theme(""),
+            }
+        }
+        self.sync_soon();
+    }
+
+    /// Applies the saved theme (after a change here, or one synced from another device).
+    pub fn show_theme(&self) {
+        let (id, t) = saved_theme(&self.store, &self.profile);
+        let (mut look, mut current, mut widgets) = (self.look, self.theme, self.widgets);
+        if *current.peek() != (id.clone(), t.clone()) {
+            let p = theme::palette_for(&id, &t);
+            theme::set_palette(p);
+            widgets.set(theme::widgets(&p));
+            look.set_if_modified(t.layout);
+            current.set((id, t));
         }
     }
 
@@ -773,13 +802,14 @@ fn app() -> impl IntoElement {
         let first = store.profiles().ok().and_then(|p| p.into_iter().next());
         first.unwrap_or_else(|| store.create_profile("Me").expect("create profile")).id
     });
-    let look = use_hook(|| {
-        let look = store.get::<Look>(&profile, "settings", "look").ok().flatten().unwrap_or(Look::Netflix);
-        theme::set_look(look);
-        look
+    let saved = use_hook(|| {
+        let saved = saved_theme(&store, &profile);
+        theme::set_palette(theme::palette_for(&saved.0, &saved.1));
+        saved
     });
-    let widgets = use_init_theme(|| theme::widgets(look));
-    let look = use_state(|| look);
+    let widgets = use_init_theme(|| theme::widgets(&theme::theme()));
+    let look = use_state(|| saved.1.layout);
+    let current_theme = use_state(|| saved.clone());
     let saved = store.get::<Vec<Addon>>(&profile, "addons", "list").ok().flatten();
     let addons = use_state(|| saved.clone().unwrap_or_default());
     let rows = use_state(Vec::<Row>::new);
@@ -828,6 +858,7 @@ fn app() -> impl IntoElement {
         player_menu,
         fullscreen,
         look,
+        theme: current_theme,
         widgets,
         update: use_state(|| None),
         safe: use_state(Gaps::default),
@@ -890,6 +921,13 @@ fn take_turns<T>(a: Vec<T>, b: Vec<T>) -> Vec<T> {
             (x, y) => out.extend(x.into_iter().chain(y)),
         }
     }
+}
+
+/// The theme the profile saved: "theme" names it; before themes there was only "look", the layout.
+fn saved_theme(store: &Store, profile: &str) -> (String, theme::Custom) {
+    let look = store.get::<Look>(profile, "settings", "look").ok().flatten().unwrap_or(Look::Netflix);
+    let id = store.get::<String>(profile, "settings", "theme").ok().flatten().unwrap_or_default();
+    theme::resolve(&id, look, |id| store.get::<Option<theme::Custom>>(profile, "themes", id).ok().flatten().flatten())
 }
 
 /// Rebuilds Home's rows: one per home catalog, in addon order, each filled as its catalog answers.
@@ -1034,6 +1072,8 @@ mod routes {
             Downloads,
             #[route("/settings")]
             Settings,
+            #[route("/theme/:id")]
+            ThemeEditor { id: String },
             #[route("/friends")]
             Friends,
             #[route("/similar/:kind/:id")]
@@ -1140,7 +1180,7 @@ impl Component for Shell {
         // The phone's side menu (home::NavSheet), opened from its top bar.
         let nav_sheet = use_state(|| false);
         let update = ctx.update.read().clone();
-        let look = *ctx.look.read();
+        let look = format!("{:?}", ctx.theme.read());
         // Phones have bottom tabs in both looks.
         let sidebar = theme::theme().sidebar && !phone;
         let route = RouterContext::get().current::<Route>().to_string();
@@ -1244,7 +1284,7 @@ impl Component for Shell {
         // Turning a phone remounts too: pages size some things (the hero) by the window's height.
         let sideways = phone && size.width > size.height;
         let held = use_hook(|| Rc::new(std::cell::RefCell::new(String::new())));
-        let layout = layout_key(&mut held.borrow_mut(), format!("{look:?}-{phone}-{sideways}"), *ctx.play_session.read());
+        let layout = layout_key(&mut held.borrow_mut(), format!("{look}-{phone}-{sideways}"), *ctx.play_session.read());
         let page = motion::FadeIn::page(Outlet::<Route>::new()).key(format!("{route}-{layout}"));
         let body = if phone {
             // Inside the system bars: the page with its top bar over it, then the tabs.

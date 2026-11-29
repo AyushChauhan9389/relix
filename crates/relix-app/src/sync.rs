@@ -179,7 +179,10 @@ async fn sync_now(ctx: &Ctx, acc: &Account) -> Result<(), String> {
     if changed.iter().any(|k| k == "settings") {
         let mut enabled = ctx.admin_enabled;
         enabled.set(ctx.store.get(&ctx.profile, "settings", "admin_addons_enabled").ok().flatten().unwrap_or(true));
-        ctx.show_look(ctx.store.get(&ctx.profile, "settings", "look").ok().flatten().unwrap_or(crate::theme::Look::Netflix));
+    }
+    // The theme was switched on another device, or the one in use was edited there.
+    if changed.iter().any(|k| k == "settings" || k == "themes") {
+        ctx.show_theme();
     }
     let admin: Vec<Addon> = call::<(), _>(&ctx.http, server_url("/addons/admin"), Some(&acc.token), None).await?;
     still_signed_in()?;

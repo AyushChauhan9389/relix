@@ -1,5 +1,5 @@
-//! The two looks Relix can wear, picked in Settings: Netflix (top bar, hero, red) and
-//! Stremio (icon sidebar, titled posters, purple).
+//! Relix's themes, picked in Settings: a layout (Netflix: top bar and hero; Stremio: icon sidebar
+//! and titled posters) and its colours. Built-in ones, and the viewer's own ([`Custom`]).
 
 use std::cell::Cell;
 
@@ -13,8 +13,9 @@ pub enum Look {
     Stremio,
 }
 
-type Rgb = (u8, u8, u8);
+pub type Rgb = (u8, u8, u8);
 
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub bg: Rgb,
     /// Cards: addons, streams, account boxes.
@@ -85,7 +86,7 @@ const STREMIO: Palette = Palette {
 pub const ERROR: Rgb = (229, 9, 20);
 
 thread_local! {
-    static LOOK: Cell<Look> = const { Cell::new(Look::Netflix) };
+    static CURRENT: Cell<Palette> = const { Cell::new(NETFLIX) };
     static PHONE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -117,28 +118,195 @@ pub fn top() -> f32 {
     if phone() { PHONE_BAR_H + 12. } else { theme().top }
 }
 
-/// The current look's palette. Shell remounts every page when the look changes, so reading it
-/// while rendering is always current.
-pub fn theme() -> &'static Palette {
-    palette(LOOK.with(Cell::get))
+/// The theme in use. Shell remounts every page when it changes, so reading it while rendering is
+/// always current.
+pub fn theme() -> Palette {
+    CURRENT.with(Cell::get)
 }
 
-pub fn palette(look: Look) -> &'static Palette {
+pub fn palette(look: Look) -> Palette {
     match look {
-        Look::Netflix => &NETFLIX,
-        Look::Stremio => &STREMIO,
+        Look::Netflix => NETFLIX,
+        Look::Stremio => STREMIO,
     }
 }
 
-pub fn set_look(look: Look) {
-    LOOK.with(|l| l.set(look));
+pub fn set_palette(p: Palette) {
+    CURRENT.with(|c| c.set(p));
 }
 
-/// Freya's built-in widgets (inputs, switches) in the look's colours.
-pub fn widgets(look: Look) -> Theme {
-    let p = palette(look);
+/// Freya's built-in widgets (inputs, switches, sliders) in the theme's colours.
+pub fn widgets(p: &Palette) -> Theme {
     let mut t = dark_theme();
     t.colors.primary = p.accent.into();
     t.colors.background = p.bg.into();
     t
+}
+
+/// A theme of the viewer's own: a layout and the colours they picked (Settings, themes.rs). Saved
+/// under "themes" and synced. The minor colours follow from these ([`Custom::palette`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Custom {
+    pub name: String,
+    pub layout: Look,
+    pub bg: Rgb,
+    pub surface: Rgb,
+    pub raised: Rgb,
+    pub border: Rgb,
+    pub muted: Rgb,
+    pub accent: Rgb,
+    pub cta: (Rgb, Rgb),
+    pub primary: (Rgb, Rgb),
+    pub radius: f32,
+}
+
+/// Text is white everywhere, so the colours behind it stay at most this bright (HSV value).
+pub const MAX_BG: f32 = 0.32;
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+impl Custom {
+    /// A look's colours, as the starting point of a new theme.
+    pub fn of(name: &str, p: &Palette) -> Self {
+        let layout = if p.sidebar { Look::Stremio } else { Look::Netflix };
+        Custom { name: name.to_owned(), layout, bg: p.bg, surface: p.surface, raised: p.raised, border: p.border, muted: p.muted, accent: p.accent, cta: p.cta, primary: p.primary, radius: p.radius }
+    }
+
+    pub fn palette(&self) -> Palette {
+        let base = palette(self.layout);
+        Palette {
+            bg: self.bg,
+            surface: self.surface,
+            raised: self.raised,
+            border: self.border,
+            placeholder: mix(self.surface, self.raised, 0.25),
+            track: mix(self.raised, (255, 255, 255), 0.15),
+            muted: self.muted,
+            accent: self.accent,
+            panel: { let c = mix(self.bg, (0, 0, 0), 0.4); (c.0, c.1, c.2, base.panel.3) },
+            cta: self.cta,
+            primary: self.primary,
+            secondary: (self.raised.0, self.raised.1, self.raised.2, base.secondary.3),
+            radius: self.radius.clamp(0., 24.),
+            top: base.top,
+            sidebar: base.sidebar,
+        }
+    }
+}
+
+/// The built-in themes: id, name, and what they look like. The first two are the layouts' own.
+pub fn built_in() -> Vec<(&'static str, Custom)> {
+    let dark = |name: &str, layout, bg, surface, raised, border, accent: Rgb| Custom {
+        bg, surface, raised, border, accent,
+        cta: (accent, (255, 255, 255)),
+        primary: (accent, (255, 255, 255)),
+        ..Custom::of(name, &palette(layout))
+    };
+    vec![
+        ("netflix", Custom::of("Netflix", &NETFLIX)),
+        ("stremio", Custom::of("Stremio", &STREMIO)),
+        ("ocean", dark("Ocean", Look::Netflix, (10, 18, 30), (18, 30, 48), (34, 52, 78), (26, 40, 62), (56, 152, 255))),
+        ("forest", dark("Forest", Look::Stremio, (10, 20, 14), (18, 32, 24), (34, 56, 42), (26, 42, 32), (52, 199, 120))),
+        ("midnight", dark("Midnight", Look::Netflix, (0, 0, 0), (14, 14, 14), (34, 34, 34), (24, 24, 24), (255, 176, 32))),
+    ]
+}
+
+/// A theme's full colours: the two layouts' own themes are exactly their palettes.
+pub fn palette_for(id: &str, t: &Custom) -> Palette {
+    match id {
+        "netflix" => NETFLIX,
+        "stremio" => STREMIO,
+        _ => t.palette(),
+    }
+}
+
+/// The theme saved as `id`: a built-in, or the viewer's own (`custom` looks it up). An unknown id
+/// (a theme deleted on another device) falls back to `look`'s own colours.
+pub fn resolve(id: &str, look: Look, custom: impl FnOnce(&str) -> Option<Custom>) -> (String, Custom) {
+    if let Some((id, t)) = built_in().into_iter().find(|(b, _)| *b == id) {
+        return (id.to_owned(), t);
+    }
+    match custom(id) {
+        Some(t) => (id.to_owned(), t),
+        None => {
+            let id = if look == Look::Stremio { "stremio" } else { "netflix" };
+            (id.to_owned(), Custom::of(if look == Look::Stremio { "Stremio" } else { "Netflix" }, &palette(look)))
+        }
+    }
+}
+
+pub fn rgb_to_hsv((r, g, b): Rgb) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255., g as f32 / 255., b as f32 / 255.);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    let h = if d == 0. {
+        0.
+    } else if max == r {
+        60. * ((g - b) / d).rem_euclid(6.)
+    } else if max == g {
+        60. * ((b - r) / d + 2.)
+    } else {
+        60. * ((r - g) / d + 4.)
+    };
+    (h, if max == 0. { 0. } else { d / max }, max)
+}
+
+pub fn hsv_to_rgb((h, s, v): (f32, f32, f32)) -> Rgb {
+    let c = v * s;
+    let x = c * (1. - ((h / 60.).rem_euclid(2.) - 1.).abs());
+    let (r, g, b) = match (h.rem_euclid(360.) / 60.) as u8 {
+        0 => (c, x, 0.),
+        1 => (x, c, 0.),
+        2 => (0., c, x),
+        3 => (0., x, c),
+        4 => (x, 0., c),
+        _ => (c, 0., x),
+    };
+    let to = |f: f32| ((f + v - c) * 255.).round() as u8;
+    (to(r), to(g), to(b))
+}
+
+/// "#1a2b3c" or "1a2b3c".
+pub fn parse_hex(s: &str) -> Option<Rgb> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() != 6 || !s.is_ascii() {
+        return None;
+    }
+    let n = u32::from_str_radix(s, 16).ok()?;
+    Some(((n >> 16) as u8, (n >> 8) as u8, n as u8))
+}
+
+pub fn hex((r, g, b): Rgb) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours_survive_hsv_and_hex() {
+        for c in [(229, 9, 20), (0, 0, 0), (255, 255, 255), (18, 30, 48), (123, 91, 245), (52, 199, 120)] {
+            assert_eq!(hsv_to_rgb(rgb_to_hsv(c)), c);
+            assert_eq!(parse_hex(&hex(c)), Some(c));
+        }
+        assert_eq!(parse_hex("E50914"), Some((229, 9, 20)));
+        assert_eq!(parse_hex("#12"), None);
+        assert_eq!(parse_hex("zzzzzz"), None);
+    }
+
+    #[test]
+    fn themes_resolve_and_fall_back() {
+        assert_eq!(resolve("ocean", Look::Stremio, |_| None).1.name, "Ocean");
+        let mine = Custom { name: "Mine".into(), ..Custom::of("", &STREMIO) };
+        assert_eq!(resolve("c1", Look::Netflix, |_| Some(mine.clone())), ("c1".to_owned(), mine));
+        // Deleted on another device: the layout's own colours.
+        assert_eq!(resolve("gone", Look::Stremio, |_| None).0, "stremio");
+        // The built-in layouts' themes are exactly their palettes.
+        assert_eq!(built_in()[0].1.palette().accent, NETFLIX.accent);
+        assert!(built_in().iter().all(|(_, t)| rgb_to_hsv(t.bg).2 <= MAX_BG && rgb_to_hsv(t.raised).2 <= MAX_BG));
+    }
 }

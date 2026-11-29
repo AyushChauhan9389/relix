@@ -132,7 +132,7 @@ pub fn active_link(route: &Route) -> Option<NavLink> {
         Route::MyList => Some(NavLink::MyList),
         Route::Addons => Some(NavLink::Addons),
         Route::Search => Some(NavLink::Search),
-        Route::Settings => Some(NavLink::Settings),
+        Route::Settings | Route::ThemeEditor { .. } => Some(NavLink::Settings),
         Route::Account => Some(NavLink::Account),
         Route::Friends => Some(NavLink::Friends),
         Route::Browse { .. } | Route::BrowseCatalog { .. } | Route::Detail { .. } | Route::Similar { .. } | Route::Downloads => None,
