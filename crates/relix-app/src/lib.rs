@@ -1074,12 +1074,17 @@ fn layout_key(held: &mut String, now: String, session: u8) -> String {
 
 /// What a key does: F11 fullscreen, arrows move focus, Esc backs out; while video plays they go
 /// to the player. Gamepads (gamepad.rs) send the same keys.
-fn handle_key(ctx: &Ctx, registry: &Registry, key: &Key) {
+fn handle_key(ctx: &Ctx, registry: &Registry, mut nav_sheet: State<bool>, key: &Key) {
     // Android's Back button (phones and TV remotes) does what Esc does.
     let key = if *key == Key::Named(NamedKey::BrowserBack) { &Key::Named(NamedKey::Escape) } else { key };
     // F11 toggles fullscreen anywhere, like Stremio.
     if *key == Key::Named(NamedKey::F11) {
         ctx.toggle_fullscreen();
+        return;
+    }
+    // Back (or Esc) closes the phone's side menu before anything else.
+    if *key == Key::Named(NamedKey::Escape) && *nav_sheet.peek() {
+        nav_sheet.set(false);
         return;
     }
     // Typing in the party's chat: keys are the text field's; Esc closes the panel.
@@ -1180,7 +1185,7 @@ impl Component for Shell {
                 let _ = BACK.set(tx);
                 spawn(async move {
                     while rx.recv().await.is_some() {
-                        handle_key(&ctx, &registry, &Key::Named(NamedKey::BrowserBack));
+                        handle_key(&ctx, &registry, nav_sheet, &Key::Named(NamedKey::BrowserBack));
                     }
                 });
             }
@@ -1221,11 +1226,11 @@ impl Component for Shell {
                 spawn(async move {
                     while let Some(pad) = rx.recv().await {
                         match pad {
-                            gamepad::Pad::Key(key) => handle_key(&ctx, &registry, &key),
+                            gamepad::Pad::Key(key) => handle_key(&ctx, &registry, nav_sheet, &key),
                             gamepad::Pad::Press
                                 if ctx.player.peek().is_some() && !registry.player_focused() =>
                             {
-                                handle_key(&ctx, &registry, &Key::Character(" ".into()))
+                                handle_key(&ctx, &registry, nav_sheet, &Key::Character(" ".into()))
                             }
                             gamepad::Pad::Press => drop(registry.press()),
                         }
@@ -1273,7 +1278,7 @@ impl Component for Shell {
             .expanded()
             .on_global_key_down({
                 let registry = registry.clone();
-                move |e: Event<KeyboardEventData>| handle_key(&keys, &registry, &e.key)
+                move |e: Event<KeyboardEventData>| handle_key(&keys, &registry, nav_sheet, &e.key)
             })
             .background(theme::theme().bg)
             .color(Color::WHITE)
