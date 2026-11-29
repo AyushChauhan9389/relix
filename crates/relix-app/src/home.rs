@@ -1113,7 +1113,6 @@ impl Component for NavSheet {
             .position(Position::new_absolute().top(0.).left(0.))
             .width(Size::px(w))
             .height(Size::percent(100.))
-            .offset_x(-w * (1. - v))
             .padding(Gaps::new(self.top + 12., 12., 12., 12. + self.left))
             .content(Content::Flex)
             .background(theme().surface)
@@ -1129,7 +1128,8 @@ impl Component for NavSheet {
             .layer(Layer::OverlayLevel(3))
             .background((0, 0, 0, 0.55 * v))
             .on_press(move |_| open.set(false))
-            .child(panel)
+            // An offset moves what's inside a rect, not the rect: this one carries the whole panel in.
+            .child(layer().offset_x(-w * (1. - v)).child(panel))
     }
 }
 
