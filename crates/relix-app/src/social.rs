@@ -546,7 +546,8 @@ fn start_party_player(ctx: &Ctx) {
         let (prefs, title) = (ctx.player_prefs(), view.title.name.clone());
         std::thread::spawn(move || {
             let video = Box::new(move |mpv, ready| drop(to_ui.send((mpv, ready))));
-            let played = player::play(&url, &Default::default(), 0., &title, &prefs, Some(video), inbox, |msg| {
+            // A party plays in Relix's own player: its sync and chat are there.
+            let played = player::play(&url, &Default::default(), 0., &title, &prefs, Default::default(), Some(video), inbox, |msg| {
                 let _ = to_app.send(msg);
             });
             let _ = tx.send(played);

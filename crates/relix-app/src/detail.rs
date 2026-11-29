@@ -193,10 +193,10 @@ impl Component for Detail {
                             }
                         });
                         // mpv blocks until playback stops, so it gets its own thread.
-                        let prefs = ctx.player_prefs();
+                        let (prefs, rtx) = (ctx.player_prefs(), ctx.rtx());
                         std::thread::spawn(move || {
                             let video = Box::new(move |mpv, ready| drop(to_ui.send((mpv, ready))));
-                            let played = player::play(&url, &headers, start, &overlay.title, &prefs, Some(video), inbox, |msg| {
+                            let played = player::play(&url, &headers, start, &overlay.title, &prefs, rtx, Some(video), inbox, |msg| {
                                 let _ = to_app.send(msg);
                             });
                             let _ = tx.send(played);

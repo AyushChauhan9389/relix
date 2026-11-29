@@ -85,6 +85,35 @@ impl Default for Prefs {
     }
 }
 
+/// NVIDIA RTX video (Windows, an RTX card): Video Super Resolution sharpens video being upscaled,
+/// and RTX Video HDR turns SDR into HDR. Both are the driver's, reached through mpv's Direct3D 11
+/// video processor, so playback then runs in mpv's own Direct3D window with mpv's controls: Relix
+/// draws its player through OpenGL, which the driver's processing can't feed. A device setting.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Rtx {
+    pub vsr: bool,
+    pub hdr: bool,
+}
+
+impl Rtx {
+    pub fn on(self) -> bool {
+        cfg!(windows) && (self.vsr || self.hdr)
+    }
+
+    /// mpv's filter for a video `height` pixels tall, `hdr_source` when it's HDR already. Nothing
+    /// when there's nothing to do: 4K has no upscaling left, and HDR video needs no conversion.
+    pub fn filter(self, height: i64, hdr_source: bool) -> Option<String> {
+        let upscale = self.vsr && height > 0 && height <= 1080;
+        let to_hdr = self.hdr && !hdr_source;
+        match (upscale, to_hdr) {
+            (false, false) => None,
+            (true, false) => Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=nv12".into()),
+            (false, true) => Some("d3d11vpp=format=x2bgr10:nvidia-true-hdr=yes".into()),
+            (true, true) => Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=x2bgr10:nvidia-true-hdr=yes".into()),
+        }
+    }
+}
+
 impl Prefs {
     /// The subtitle background as mpv options.
     pub fn border_style(&self) -> &'static str {
@@ -255,10 +284,13 @@ pub fn play(
     start: f64,
     title: &str,
     prefs: &Prefs,
+    rtx: Rtx,
     video: Option<HandOver>,
     inbox: Receiver<ToPlayer>,
     status: impl Fn(Status),
 ) -> libmpv2::Result<(Progress, Option<Ended>)> {
+    // NVIDIA's processing needs mpv's own Direct3D window ([`Rtx`]).
+    let video = video.filter(|_| !rtx.on());
     let embedded = video.is_some();
     // The single-file portable build may still be unpacking libmpv (bundled.rs).
     #[cfg(windows)]
@@ -338,6 +370,17 @@ pub fn play(
             init.set_option("input-default-bindings", "yes")?;
             init.set_option("input-vo-keyboard", "yes")?;
         }
+        if rtx.on() {
+            // The driver's video processor takes Direct3D 11 frames straight from the decoder.
+            init.set_option("gpu-api", "d3d11")?;
+            init.set_option("hwdec", "d3d11va")?;
+            init.set_option("fullscreen", "yes")?;
+            init.set_option("osc", "yes")?;
+            if rtx.hdr {
+                // Tells the display the video is HDR now.
+                init.set_option("target-colorspace-hint", "yes")?;
+            }
+        }
         if crate::test_offscreen() {
             init.set_option("mute", "yes")?;
             // mpv's own window (the `--play` check) also stays out of sight.
@@ -361,7 +404,7 @@ pub fn play(
         let _ = ready_rx.recv_timeout(Duration::from_secs(3));
     }
 
-    let played = run(&mpv, url, prefs, &inbox, &status);
+    let played = run(&mpv, url, prefs, rtx, &inbox, &status);
     crate::log!("player: playback ended ({:?})", played.as_ref().map(|(_, ended)| ended));
     // Unload the stream now (stops the network reads and sound) and return at once; the core itself
     // is destroyed by its last holder, off the UI thread (video.rs).
@@ -370,7 +413,7 @@ pub fn play(
 }
 
 #[cfg(not(target_os = "emscripten"))]
-fn run(mpv: &Mpv, url: &str, prefs: &Prefs, inbox: &Receiver<ToPlayer>, send: &impl Fn(Status)) -> libmpv2::Result<(Progress, Option<Ended>)> {
+fn run(mpv: &Mpv, url: &str, prefs: &Prefs, rtx: Rtx, inbox: &Receiver<ToPlayer>, send: &impl Fn(Status)) -> libmpv2::Result<(Progress, Option<Ended>)> {
     for (id, (name, format)) in [
         ("time-pos", Format::Double),
         ("duration", Format::Double),
@@ -387,6 +430,7 @@ fn run(mpv: &Mpv, url: &str, prefs: &Prefs, inbox: &Receiver<ToPlayer>, send: &i
         ("chapter-list/count", Format::Int64),
         ("hwdec-current", Format::String),
         ("cache-speed", Format::Int64),
+        ("video-params/h", Format::Int64),
     ]
     .into_iter()
     .enumerate()
@@ -406,6 +450,7 @@ fn run(mpv: &Mpv, url: &str, prefs: &Prefs, inbox: &Receiver<ToPlayer>, send: &i
     let mut want_sub = prefs.sub_lang.clone().filter(|l| l != "off");
     let mut drops = DropWatch::new();
     let mut retried = false;
+    let mut rtx_set = false;
     // Stalls after the first seconds, and the download speed sampled while stalled (bytes/s).
     let (mut stalls, mut speed_sum, mut speed_n) = (0, 0., 0);
     const SUB_PACE: std::time::Duration = std::time::Duration::from_millis(500);
@@ -464,6 +509,19 @@ fn run(mpv: &Mpv, url: &str, prefs: &Prefs, inbox: &Receiver<ToPlayer>, send: &i
                 (7, PropertyData::Str(v)) => status.sid = v.parse().ok(),
                 (8, PropertyData::Str(v)) => status.aid = v.parse().ok(),
                 // Logged on changes only: mpv also reports each property's starting value.
+                // The video's size is known: NVIDIA's processing is set up for it, once.
+                (15, PropertyData::Int64(h)) if rtx.on() && h > 0 && !rtx_set => {
+                    rtx_set = true;
+                    let gamma = mpv.get_property::<String>("video-params/gamma").unwrap_or_default();
+                    match rtx.filter(h, matches!(gamma.as_str(), "pq" | "hlg")) {
+                        Some(filter) => match mpv.command("vf", &["set", &filter]) {
+                            Ok(()) => crate::log!("player: NVIDIA RTX video on ({filter}) for {h}p {gamma}"),
+                            // The video still plays, without it.
+                            Err(e) => crate::log!("player: NVIDIA RTX video couldn't start ({filter}): {e}"),
+                        },
+                        None => crate::log!("player: NVIDIA RTX video has nothing to do for {h}p {gamma}"),
+                    }
+                }
                 (9, PropertyData::Flag(v)) => {
                     if v != status.buffering {
                         crate::log!("player: {}", if v { "buffering" } else { "buffered" });
@@ -620,6 +678,20 @@ fn tracks(mpv: &Mpv, count: i64) -> (Vec<Track>, Vec<Track>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rtx_video_is_set_up_for_what_the_video_needs() {
+        let both = Rtx { vsr: true, hdr: true };
+        assert_eq!(Rtx { vsr: true, hdr: false }.filter(720, false).as_deref(), Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=nv12"));
+        assert_eq!(both.filter(1080, false).as_deref(), Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=x2bgr10:nvidia-true-hdr=yes"));
+        // 4K has no upscaling left, and HDR video needs no conversion.
+        assert_eq!(both.filter(2160, false).as_deref(), Some("d3d11vpp=format=x2bgr10:nvidia-true-hdr=yes"));
+        assert_eq!(both.filter(1080, true).as_deref(), Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=nv12"));
+        assert_eq!(both.filter(2160, true), None);
+        assert_eq!(Rtx::default().filter(720, false), None);
+        assert_eq!(cfg!(windows), both.on());
+        assert!(!Rtx::default().on());
+    }
 
     fn sub(lang: &str, url: &str) -> Subtitle {
         Subtitle { id: url.into(), url: url.into(), lang: lang.into() }

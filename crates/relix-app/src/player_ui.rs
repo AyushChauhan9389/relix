@@ -187,7 +187,21 @@ impl Component for Player {
         });
         let o = shown.get().value();
 
-        let Some(np) = ctx.now_playing.read().clone() else { return rect().expanded().background((0, 0, 0)).into_element() };
+        let Some(np) = ctx.now_playing.read().clone() else {
+            let wait = rect().expanded().background((0, 0, 0));
+            // NVIDIA RTX video plays in mpv's own window (player::Rtx); this one waits behind it.
+            if !ctx.rtx().on() {
+                return wait.into_element();
+            }
+            let ctx = ctx.clone();
+            return wait
+                .center()
+                .spacing(16.)
+                .child(label().text("Playing in the NVIDIA RTX player window").font_size(22.).font_weight(FontWeight::BOLD))
+                .child(label().text("Close that window, or press Stop here, to come back.").font_size(15.).color((190, 190, 190)))
+                .child(crate::focus::Focusable::new(crate::home::button("Stop", (60, 60, 60), (255, 255, 255)), move |()| ctx.player_escape()))
+                .into_element();
+        };
         let status = ctx.player_status.read().clone();
         // Phones: touch-sized controls kept clear of the system bars; the video itself fills the screen.
         let phone = crate::theme::phone();

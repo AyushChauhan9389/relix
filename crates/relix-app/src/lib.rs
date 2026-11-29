@@ -433,7 +433,7 @@ fn play_check(url: &str) {
         });
         inbox
     };
-    match player::play(url, &Default::default(), start, &title, &Default::default(), None, inbox, |_| {}) {
+    match player::play(url, &Default::default(), start, &title, &Default::default(), Default::default(), None, inbox, |_| {}) {
         Ok((p, ended)) => println!("stopped at {:.1}s of {:.1}s ({ended:?})", p.position, p.duration),
         Err(e) => crate::log!("mpv: {e}"),
     }
@@ -805,6 +805,12 @@ impl Ctx {
     }
 
     /// The viewer's playback preferences (a synced setting).
+    /// This device's NVIDIA RTX video choices (Settings, Windows only).
+    pub fn rtx(&self) -> player::Rtx {
+        let on = |key| self.store.meta(key).ok().flatten().is_some();
+        player::Rtx { vsr: on("rtx_vsr"), hdr: on("rtx_hdr") }
+    }
+
     pub fn player_prefs(&self) -> player::Prefs {
         self.store.get(&self.profile(), "settings", "player").ok().flatten().unwrap_or_default()
     }

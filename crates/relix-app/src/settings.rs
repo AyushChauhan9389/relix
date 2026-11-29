@@ -140,6 +140,7 @@ impl Component for Settings {
                             }),
                     )
                     .maybe(crate::downloads::supported(), |el| el.child(DownloadFolder))
+                    .maybe(cfg!(windows), |el| el.child(RtxVideo))
                     .child(label().text("FRIENDS").font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.)))
                     .child(privacy("share_watching", true, "Show friends what I'm watching", "Friends see the title next to your name while you watch."))
                     .child(privacy("appear_offline", false, "Appear offline", "Friends see you as offline. You can still join parties."))
@@ -424,6 +425,51 @@ impl Component for UpdateChannel {
 /// Where new downloads are saved (this device only).
 #[derive(PartialEq)]
 struct DownloadFolder;
+
+/// NVIDIA RTX video (player::Rtx): its two switches, kept on this device. Windows only.
+#[derive(PartialEq)]
+struct RtxVideo;
+
+impl Component for RtxVideo {
+    fn render(&self) -> impl IntoElement {
+        let ctx = use_consume::<Ctx>();
+        let rtx = ctx.rtx();
+        let vsr = use_state(|| rtx.vsr);
+        let hdr = use_state(|| rtx.hdr);
+        let row = |key: &'static str, mut on: State<bool>, title: &'static str, about: &'static str| {
+            let store = ctx.store.clone();
+            rect()
+                .width(Size::fill())
+                .horizontal()
+                .content(Content::Flex)
+                .cross_align(Alignment::Center)
+                .spacing(12.)
+                .child(rect().width(Size::flex(1.)).spacing(2.).child(label().text(title).font_size(15.)).child(label().text(about).font_size(13.).color(theme().muted)))
+                .child(Switch::new(WritableSetter::new(on.into_readable(), move |v: bool| {
+                    if let Err(e) = store.set_meta(key, v.then_some("1")) {
+                        crate::log!("saving setting: {e}");
+                    }
+                    on.set(v);
+                })))
+        };
+        rect()
+            .width(Size::fill())
+            .max_width(Size::px(720.))
+            .padding(Gaps::new_all(18.))
+            .spacing(12.)
+            .corner_radius(theme().radius)
+            .background(theme().surface)
+            .child(label().text("NVIDIA RTX video (experimental)").font_size(16.).font_weight(FontWeight::BOLD))
+            .child(
+                label()
+                    .text("For NVIDIA RTX graphics cards with RTX Video turned on in the NVIDIA app. With either switch on, video plays in the player's own full-screen window with basic controls (Esc or Q closes it): Skip Intro, the next-episode card and Watch Together stay in Relix's own player.")
+                    .font_size(13.)
+                    .color(theme().muted),
+            )
+            .child(row("rtx_vsr", vsr, "Super Resolution", "Sharpens video of 1080p and below as it's enlarged."))
+            .child(row("rtx_hdr", hdr, "RTX Video HDR", "Turns normal video into HDR. Needs an HDR display with Windows HDR on."))
+    }
+}
 
 impl Component for DownloadFolder {
     fn render(&self) -> impl IntoElement {
