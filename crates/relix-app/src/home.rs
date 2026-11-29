@@ -1058,6 +1058,8 @@ pub struct NavSheet {
     pub active: Option<NavLink>,
     /// The status bar's height, kept clear above the first entry.
     pub top: f32,
+    /// A sideways phone's notch on the left, kept clear beside the entries.
+    pub left: f32,
 }
 
 impl Component for NavSheet {
@@ -1092,18 +1094,12 @@ impl Component for NavSheet {
                 )
             }
         };
-        let panel = rect()
-            .position(Position::new_absolute().top(0.).left(0.))
-            .width(Size::px(SHEET_W))
-            .height(Size::percent(100.))
-            .offset_x(-SHEET_W * (1. - v))
-            .padding(Gaps::new(self.top + 12., 12., 12., 12.))
+        let w = SHEET_W + self.left;
+        // Scrolls: a sideways phone is too short for every entry.
+        let entries = ScrollView::new()
+            .width(Size::fill())
+            .height(Size::flex(1.))
             .spacing(4.)
-            .background(theme().surface)
-            .border(Border::new().fill(theme().border).width(BorderWidth { top: 0., right: 1., bottom: 0., left: 0. }))
-            // Taps on the panel itself don't reach the dimmed backdrop's close.
-            .on_press(|e: Event<PressEventData>| e.stop_propagation())
-            .child(rect().padding(Gaps::new(0., 8., 16., 8.)).child(logo(40.)))
             .child(entry(Some(NavLink::Home), ICON_HOME, "Home", Route::Home))
             .child(entry(Some(NavLink::Series), ICON_SERIES, "Series", Route::Browse { kind: "series".into() }))
             .child(entry(Some(NavLink::Movies), ICON_MOVIES, "Movies", Route::Browse { kind: "movie".into() }))
@@ -1113,6 +1109,19 @@ impl Component for NavSheet {
             .child(rect().width(Size::fill()).height(Size::px(1.)).margin(Gaps::new(8., 0., 8., 0.)).background(theme().border))
             .child(entry(Some(NavLink::Account), ICON_ACCOUNT, "Account", Route::Account))
             .child(entry(Some(NavLink::Settings), ICON_SETTINGS, "Settings", Route::Settings));
+        let panel = rect()
+            .position(Position::new_absolute().top(0.).left(0.))
+            .width(Size::px(w))
+            .height(Size::percent(100.))
+            .offset_x(-w * (1. - v))
+            .padding(Gaps::new(self.top + 12., 12., 12., 12. + self.left))
+            .content(Content::Flex)
+            .background(theme().surface)
+            .border(Border::new().fill(theme().border).width(BorderWidth { top: 0., right: 1., bottom: 0., left: 0. }))
+            // Taps on the panel itself don't reach the dimmed backdrop's close.
+            .on_press(|e: Event<PressEventData>| e.stop_propagation())
+            .child(rect().padding(Gaps::new(0., 8., 16., 8.)).child(logo(40.)))
+            .child(entries);
         rect()
             .position(Position::new_absolute().top(0.).left(0.))
             .width(Size::percent(100.))

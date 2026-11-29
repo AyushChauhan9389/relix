@@ -1288,7 +1288,7 @@ impl Component for Shell {
             })
             // The Netflix look has it in its top bar (home::nav).
             .maybe(phone && !playing && *nav_sheet.read(), |el| {
-                el.child(home::NavSheet { open: nav_sheet, active, top: safe.top() })
+                el.child(home::NavSheet { open: nav_sheet, active, top: safe.top(), left: safe.left() })
             })
             .maybe(!playing && !phone && sidebar, |el| {
                 el.child(home::ProfileButton { active: matches!(active, Some(home::NavLink::Account | home::NavLink::Settings)), rail: true })
