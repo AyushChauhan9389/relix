@@ -99,7 +99,7 @@ Built and released in one go, after testing on a real machine. ADR 0010.
 
 ADR 0011. Built and released as nightlies, tested on real devices by the user.
 
-- **Profiles:** a main profile and up to four more, each with a name and a colour.
+- **Profiles:** a main profile and up to four more, each with a name and an avatar (a letter on a colour, or one of 32 CC0 pictures in four themes: People, Sketch, Pixel, Buddies).
   - **Separate per profile:** My List, Continue Watching and progress, watched marks, Not interested, For You, settings, theme and own themes.
   - **Shared by the account:** addons, sign-in, username, friends, Watch Together, this device's downloads.
   - **Who's watching?** shows at startup when there is more than one profile or the only one has a PIN, and from Switch profile (profile menu, phone side menu, Account page).

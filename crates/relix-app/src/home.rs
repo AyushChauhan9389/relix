@@ -1018,12 +1018,8 @@ impl Component for ProfileButton {
                     .corner_radius(size / 2.)
                     .background(if bright { theme().raised } else { theme().surface })
                     .border(Border::new().fill(theme().border).width(1.))
-                    .child(if switch {
-                        // Whose profile this is.
-                        crate::profiles::avatar(&me, size - 6.).into_element()
-                    } else {
-                        SvgViewer::new(ICON_ACCOUNT.as_bytes()).width(Size::px(size / 2.)).height(Size::px(size / 2.)).stroke(if bright { (255, 255, 255) } else { (200, 200, 200) }).into_element()
-                    }),
+                    // Whose profile this is.
+                    .child(crate::profiles::avatar(&me, size - 6.)),
                 move |()| open.toggle(),
             )
         };
@@ -1046,8 +1042,8 @@ impl Component for ProfileButton {
 const ICON_MENU: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>"#;
 
 /// The phone layout's top bar: the menu button (opens [`NavSheet`]), the logo, and Account.
-pub fn phone_top_bar(active: Option<NavLink>, mut menu: State<bool>) -> Rect {
-    let account = if active == Some(NavLink::Account) { (255, 255, 255) } else { (220, 220, 220) };
+pub fn phone_top_bar(active: Option<NavLink>, mut menu: State<bool>, me: &crate::profiles::Info) -> Rect {
+    let on_account = active == Some(NavLink::Account);
     let icon = |svg: &'static str, colour| rect().padding(Gaps::new_all(8.)).child(SvgViewer::new(svg.as_bytes()).width(Size::px(24.)).height(Size::px(24.)).stroke(colour));
     rect()
         .position(Position::new_absolute().top(0.).left(0.))
@@ -1062,7 +1058,10 @@ pub fn phone_top_bar(active: Option<NavLink>, mut menu: State<bool>) -> Rect {
         .child(Focusable::new(icon(ICON_MENU, (230, 230, 230)), move |()| menu.set(true)))
         .child(Link::new(Route::Home).child(logo(36.)))
         .child(rect().width(Size::flex(1.)))
-        .child(Link::new(Route::Account).child(icon(ICON_ACCOUNT, account)))
+        // The profile's avatar is the way to the account.
+        .child(Link::new(Route::Account).child(
+            rect().padding(Gaps::new_all(5.)).child(rect().padding(Gaps::new_all(2.)).corner_radius(17.).border(Border::new().fill(if on_account { (255, 255, 255, 1.) } else { (255, 255, 255, 0.) }).width(1.)).child(crate::profiles::avatar(me, 28.))),
+        ))
 }
 
 pub const SHEET_W: f32 = 280.;

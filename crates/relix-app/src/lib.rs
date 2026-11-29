@@ -1418,7 +1418,7 @@ impl Component for Shell {
                         .width(Size::fill())
                         .height(Size::flex(1.))
                         .child(page)
-                        .maybe(!playing, |el| el.child(home::phone_top_bar(active, nav_sheet).layer(Layer::OverlayLevel(2)))),
+                        .maybe(!playing, |el| el.child(home::phone_top_bar(active, nav_sheet, &ctx.me.read()).layer(Layer::OverlayLevel(2)))),
                 )
                 .maybe(!playing, |el| el.child(home::tab_bar(active)))
         } else {

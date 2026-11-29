@@ -19,6 +19,35 @@ pub const MAX: usize = 5;
 
 pub const COLOURS: [Rgb; 8] = [(229, 57, 53), (251, 140, 0), (253, 216, 53), (67, 160, 71), (0, 172, 193), (30, 136, 229), (142, 36, 170), (216, 27, 96)];
 
+macro_rules! avatars {
+    ($set:literal) => {
+        [
+            include_bytes!(concat!("../assets/avatars/", $set, "-0.svg")) as &[u8],
+            include_bytes!(concat!("../assets/avatars/", $set, "-1.svg")),
+            include_bytes!(concat!("../assets/avatars/", $set, "-2.svg")),
+            include_bytes!(concat!("../assets/avatars/", $set, "-3.svg")),
+            include_bytes!(concat!("../assets/avatars/", $set, "-4.svg")),
+            include_bytes!(concat!("../assets/avatars/", $set, "-5.svg")),
+            include_bytes!(concat!("../assets/avatars/", $set, "-6.svg")),
+            include_bytes!(concat!("../assets/avatars/", $set, "-7.svg")),
+        ]
+    };
+}
+
+/// The avatar pictures by theme: id, name, pictures. All CC0 (assets/avatars/CREDITS.md).
+pub const AVATARS: [(&str, &str, [&[u8]; 8]); 4] = [
+    ("lorelei", "People", avatars!("lorelei")),
+    ("notionists", "Sketch", avatars!("notionists")),
+    ("pixel-art", "Pixel", avatars!("pixel-art")),
+    ("thumbs", "Buddies", avatars!("thumbs")),
+];
+
+/// The picture saved as `id` ("lorelei-3").
+fn picture(id: &str) -> Option<&'static [u8]> {
+    let (set, n) = id.rsplit_once('-')?;
+    AVATARS.iter().find(|(s, ..)| *s == set)?.2.get(n.parse::<usize>().ok()?).copied()
+}
+
 fn yes() -> bool {
     true
 }
@@ -28,6 +57,9 @@ pub struct Info {
     pub name: String,
     /// Which of [`COLOURS`] its circle wears.
     pub colour: u8,
+    /// Its picture, one of [`AVATARS`] ("lorelei-3"); none shows its initial on its colour.
+    #[serde(default)]
+    pub avatar: Option<String>,
     /// [`pin_hash`] of its PIN, when it has one.
     #[serde(default)]
     pub pin: Option<String>,
@@ -50,7 +82,7 @@ pub fn list(store: &Store, main: &str) -> Vec<(String, Info)> {
     let mut saved: Vec<(String, Info)> = store.list::<Option<Info>>(main, "profiles").unwrap_or_default().into_iter().filter_map(|(id, i)| Some((id, i?))).collect();
     let me = saved.iter().position(|(id, _)| id == "main").map(|i| saved.remove(i).1);
     saved.sort_by(|a, b| a.1.created.cmp(&b.1.created).then(a.0.cmp(&b.0)));
-    let me = me.unwrap_or(Info { name: "Me".into(), colour: 0, pin: None, manage_addons: true, created: 0 });
+    let me = me.unwrap_or(Info { name: "Me".into(), colour: 0, avatar: None, pin: None, manage_addons: true, created: 0 });
     std::iter::once((main.to_owned(), me)).chain(saved).collect()
 }
 
@@ -149,14 +181,14 @@ pub fn start(store: &Store, main: &str) -> (String, Info, bool) {
     (id, info, locked)
 }
 
-/// A profile's circle: its colour and initial.
+/// A profile's circle: its picture, or its initial on its colour.
 pub fn avatar(info: &Info, size: f32) -> Rect {
+    let circle = rect().width(Size::px(size)).height(Size::px(size)).corner_radius(size / 2.).center().overflow(Overflow::Clip);
+    if let Some(svg) = info.avatar.as_deref().and_then(picture) {
+        return circle.child(SvgViewer::new(svg).width(Size::px(size)).height(Size::px(size)));
+    }
     let initial: String = info.name.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-    rect()
-        .width(Size::px(size))
-        .height(Size::px(size))
-        .corner_radius(size / 2.)
-        .center()
+    circle
         .background(COLOURS[info.colour as usize % COLOURS.len()])
         .child(label().text(initial).font_size(size * 0.45).font_weight(FontWeight::BOLD).color((255, 255, 255)))
 }
@@ -369,18 +401,22 @@ impl Component for Gate {
     }
 }
 
-/// Settings' Profiles tab (main profile only): the list, adding, editing and deleting, and when
-/// to ask for a PIN again.
+/// Settings' Profiles tab (main profile only): the profiles as cards, the editor for one (name,
+/// avatar, permission, PIN), and when to ask for a PIN again.
 #[derive(PartialEq)]
 pub struct Manage;
 
 impl Component for Manage {
     fn render(&self) -> impl IntoElement {
         let ctx = use_consume::<Ctx>();
+        let phone = theme::phone();
         // The profile being edited: its id, or "new".
         let mut editing = use_state(|| None::<String>);
         let mut name = use_state(String::new);
         let mut colour = use_state(|| 0u8);
+        let mut picture_id = use_state(|| None::<String>);
+        // The avatar theme on show: 0 is the letter, then AVATARS.
+        let mut shelf = use_state(|| 0usize);
         let mut manage = use_state(|| true);
         let mut pin = use_state(String::new);
         let mut drop_pin = use_state(|| false);
@@ -395,6 +431,9 @@ impl Component for Manage {
         let mut open = move |id: String, info: Option<&Info>, free: u8| {
             name.set(info.map(|i| i.name.clone()).unwrap_or_default());
             colour.set(info.map_or(free, |i| i.colour));
+            picture_id.set(info.and_then(|i| i.avatar.clone()));
+            let set = info.and_then(|i| i.avatar.as_deref()).and_then(|a| AVATARS.iter().position(|(s, ..)| a.starts_with(s)));
+            shelf.set(set.map_or(0, |i| i + 1));
             manage.set(info.is_none_or(|i| i.manage_addons));
             pin.set(String::new());
             drop_pin.set(false);
@@ -412,8 +451,11 @@ impl Component for Manage {
             }
         };
 
-        let heading = |text: &'static str| label().text(text).font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.));
-        let card = || rect().width(Size::fill()).max_width(Size::px(720.)).padding(Gaps::new_all(18.)).spacing(12.).corner_radius(theme().radius).background(theme().surface);
+        let heading = |text: &'static str| label().text(text).font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(10., 0., 0., 0.));
+        let card = || rect().width(Size::fill()).max_width(Size::px(720.)).padding(Gaps::new_all(if phone { 16. } else { 24. })).spacing(14.).corner_radius(theme().radius.max(10.)).background(theme().surface);
+        let badge = |text: &'static str| rect().padding(Gaps::new(3., 9., 3., 9.)).corner_radius(10.).background(theme().raised).child(label().text(text).font_size(11.).font_weight(FontWeight::BOLD).color((225, 225, 225))).into_element();
+        let ring = |on: bool| Border::new().fill(if on { (255, 255, 255, 1.) } else { (255, 255, 255, 0.) }).width(2.);
+
         let editor = |id: String, old: Option<Info>| {
             let is_main = id == ctx.main;
             let has_pin = old.as_ref().is_some_and(|o| o.pin.is_some()) && !*drop_pin.read();
@@ -434,6 +476,7 @@ impl Component for Manage {
                 let info = Info {
                     name: typed,
                     colour: *colour.peek(),
+                    avatar: picture_id.peek().clone(),
                     pin: if new_pin.is_empty() { kept } else { Some(pin_hash(&save_ctx.main, &id, &new_pin)) },
                     manage_addons: id == save_ctx.main || *manage.peek(),
                     created: old_save.as_ref().map_or_else(crate::library::now, |o| o.created),
@@ -451,22 +494,73 @@ impl Component for Manage {
                 }
                 changed_del();
             };
-            let draft = Info { name: name.read().clone(), colour: *colour.read(), pin: None, manage_addons: true, created: 0 };
-            card()
-                .child(rect().horizontal().cross_align(Alignment::Center).spacing(14.).child(avatar(&draft, 56.)).child(rect().width(Size::px(260.)).child(Field(Input::new(name).width(Size::fill()).placeholder("Name")))))
-                .child(rect().horizontal().spacing(10.).children(COLOURS.iter().enumerate().map(|(i, c)| {
-                    let on = *colour.read() as usize == i;
+            let draft = Info { name: name.read().clone(), colour: *colour.read(), avatar: picture_id.read().clone(), pin: None, manage_addons: true, created: 0 };
+            let shown = *shelf.read();
+            let shelf_pill = |i: usize, text: &'static str| {
+                let on = shown == i;
+                Focusable {
+                    radius: 6.,
+                    ..Focusable::new(
+                        rect().padding(if phone { Gaps::new(7., 9., 7., 9.) } else { Gaps::new(7., 14., 7., 14.) }).corner_radius(6.).maybe(on, |el| el.background((255, 255, 255))).child(label().text(text).font_size(13.).font_weight(FontWeight::BOLD).color(if on { (0, 0, 0) } else { theme().muted })),
+                        move |()| shelf.set(i),
+                    )
+                }
+                .into_element()
+            };
+            let pick = if shown == 0 {
+                // The letter: just a colour to wear.
+                rect().horizontal().spacing(10.).children(COLOURS.iter().enumerate().map(|(i, c)| {
+                    let on = picture_id.read().is_none() && *colour.read() as usize == i;
                     Focusable {
-                        radius: 15.,
-                        ..Focusable::new(
-                            rect().width(Size::px(30.)).height(Size::px(30.)).corner_radius(15.).background(*c).border(Border::new().fill(if on { (255, 255, 255, 1.) } else { (255, 255, 255, 0.) }).width(2.)),
-                            move |()| colour.set(i as u8),
-                        )
+                        radius: 17.,
+                        ..Focusable::new(rect().width(Size::px(34.)).height(Size::px(34.)).corner_radius(17.).background(*c).border(ring(on)), move |()| {
+                            colour.set(i as u8);
+                            picture_id.set(None);
+                        })
                     }
                     .into_element()
-                })))
+                }))
+            } else {
+                let (set, _, pictures) = AVATARS[shown - 1];
+                let size = if phone { 60. } else { 64. };
+                let choices: Vec<Element> = (0..pictures.len())
+                    .map(|i| {
+                        let id = format!("{set}-{i}");
+                        let on = picture_id.read().as_deref() == Some(id.as_str());
+                        let shown = Info { avatar: Some(id.clone()), ..draft.clone() };
+                        Focusable {
+                            radius: size / 2. + 3.,
+                            ..Focusable::new(rect().padding(Gaps::new_all(3.)).corner_radius(size / 2. + 3.).border(ring(on)).child(avatar(&shown, size)), move |()| picture_id.set(Some(id.clone())))
+                        }
+                        .into_element()
+                    })
+                    .collect();
+                rect().spacing(8.).children(choices.chunks(if phone { 4 } else { 8 }).map(|row| rect().horizontal().spacing(8.).children(row.to_vec()).into_element()))
+            };
+            card()
+                .child(label().text(if old.is_some() { "Edit profile" } else { "New profile" }).font_size(20.).font_weight(FontWeight::BOLD))
+                .child(
+                    rect()
+                        .horizontal()
+                        .cross_align(Alignment::Center)
+                        .spacing(18.)
+                        .child(avatar(&draft, if phone { 76. } else { 96. }))
+                        .child(rect().width(Size::px(if phone { 190. } else { 280. })).spacing(6.).child(label().text("Name").font_size(13.).color(theme().muted)).child(Field(Input::new(name).width(Size::fill()).placeholder("Name")))),
+                )
+                .child(heading("AVATAR"))
+                .child(
+                    rect()
+                        .horizontal()
+                        .padding(Gaps::new_all(3.))
+                        .spacing(3.)
+                        .corner_radius(8.)
+                        .background(theme().raised)
+                        .child(shelf_pill(0, "Letter"))
+                        .children(AVATARS.iter().enumerate().map(|(i, (_, title, _))| shelf_pill(i + 1, title))),
+                )
+                .child(pick)
                 .maybe(!is_main, |el| {
-                    el.child(
+                    el.child(heading("PERMISSIONS")).child(
                         rect()
                             .horizontal()
                             .cross_align(Alignment::Center)
@@ -475,14 +569,15 @@ impl Component for Manage {
                             .child(rect().spacing(2.).child(label().text("Can manage addons").font_size(15.)).child(label().text("Off: this profile sees the Addons page without its controls.").font_size(13.).color(theme().muted))),
                     )
                 })
-                .child(label().text(if has_pin { "PIN: set" } else { "PIN: none" }).font_size(15.))
+                .child(heading("PIN"))
                 .child(if signed_in {
                     rect()
                         .horizontal()
                         .cross_align(Alignment::Center)
                         .spacing(10.)
-                        .child(rect().width(Size::px(180.)).child(Field(Input::new(pin).width(Size::fill()).mode(InputMode::new_password()).placeholder(if has_pin { "New 4-digit PIN" } else { "4-digit PIN" }))))
-                        .maybe(has_pin, |el| el.child(Focusable::new(button("Remove PIN", theme().secondary, (255, 255, 255)), move |()| drop_pin.set(true))))
+                        .child(badge(if has_pin { "PIN set" } else { "No PIN" }))
+                        .child(rect().width(Size::px(170.)).child(Field(Input::new(pin).width(Size::fill()).mode(InputMode::new_password()).placeholder(if has_pin { "New 4-digit PIN" } else { "4-digit PIN" }))))
+                        .maybe(has_pin, |el| el.child(Focusable::new(button("Remove", theme().secondary, (255, 255, 255)), move |()| drop_pin.set(true))))
                 } else {
                     rect().child(label().text("Sign in to a Relix account to use PINs: its password is how a forgotten PIN is reset.").font_size(13.).color(theme().muted))
                 })
@@ -491,71 +586,92 @@ impl Component for Manage {
                     rect()
                         .horizontal()
                         .spacing(8.)
+                        .margin(Gaps::new(8., 0., 0., 0.))
                         .child(Focusable::new(button("Save", theme().primary.0, theme().primary.1), on_save))
                         .child(Focusable::new(button("Cancel", theme().secondary, (255, 255, 255)), move |()| editing.set(None)))
-                        .maybe(!is_main && old.is_some(), |el| el.child(Focusable::new(button(if *sure.read() { "Delete it and its history" } else { "Delete" }, theme().secondary, theme::ERROR), on_delete))),
+                        .maybe(!is_main && old.is_some(), |el| el.child(Focusable::new(button(if *sure.read() { "Delete it and its history" } else { "Delete" }, theme().secondary, (255, 120, 120)), on_delete))),
                 )
                 .into_element()
         };
 
         let current = editing.read().clone();
         let free = (0..COLOURS.len() as u8).find(|c| all.iter().all(|(_, i)| i.colour != *c)).unwrap_or(0);
-        let rows = all.iter().map(|(id, info)| {
-            if current.as_deref() == Some(id.as_str()) {
-                return editor(id.clone(), Some(info.clone()));
-            }
-            let (id2, info2) = (id.clone(), info.clone());
-            let mut details = vec![];
-            if *id == ctx.main {
-                details.push("Main profile");
-            }
-            if info.pin.is_some() {
-                details.push("PIN");
-            }
-            if !info.manage_addons && *id != ctx.main {
-                details.push("Can't change addons");
-            }
-            card()
-                .horizontal()
-                .content(Content::Flex)
-                .cross_align(Alignment::Center)
-                .spacing(14.)
-                .child(avatar(info, 44.))
-                .child(rect().width(Size::flex(1.)).spacing(2.).child(label().text(info.name.clone()).font_size(16.).font_weight(FontWeight::BOLD)).child(label().text(details.join(" · ")).font_size(13.).color(theme().muted)))
-                .child(Focusable::new(button("Edit", theme().secondary, (255, 255, 255)), move |()| open(id2.clone(), Some(&info2), 0)))
-                .into_element()
-        });
+        let tile_w = if phone { Size::flex(1.) } else { Size::px(170.) };
+        let tile = move |inner: Rect, on_press: EventHandler<()>| {
+            Focusable { radius: 14., width: phone.then_some(Size::flex(1.)), ..Focusable::new(inner.width(if phone { Size::fill() } else { tile_w.clone() }).height(Size::px(206.)).padding(Gaps::new(20., 10., 14., 10.)).spacing(10.).cross_align(Alignment::Center).corner_radius(14.), on_press) }.into_element()
+        };
+        let mut tiles: Vec<Element> = all
+            .iter()
+            .map(|(id, info)| {
+                let (id2, info2) = (id.clone(), info.clone());
+                let mut badges = vec![];
+                if *id == ctx.main {
+                    badges.push(badge("Main"));
+                }
+                if info.pin.is_some() {
+                    badges.push(badge("PIN"));
+                }
+                if !info.manage_addons && *id != ctx.main {
+                    badges.push(badge("Addons locked"));
+                }
+                tile(
+                    rect()
+                        .background(theme().surface)
+                        .child(avatar(info, 84.))
+                        .child(label().text(info.name.clone()).font_size(17.).font_weight(FontWeight::BOLD).max_lines(1))
+                        .child(rect().horizontal().spacing(4.).height(Size::px(22.)).children(badges))
+                        .child(label().text("Edit").font_size(13.).color(theme().muted)),
+                    EventHandler::new(move |()| open(id2.clone(), Some(&info2), 0)),
+                )
+            })
+            .collect();
+        if all.len() < MAX {
+            tiles.push(tile(
+                rect()
+                    .border(Border::new().fill((255, 255, 255, 0.22)).width(1.))
+                    .child(rect().width(Size::px(84.)).height(Size::px(84.)).corner_radius(42.).center().background(theme().raised).child(label().text("+").font_size(40.).color((235, 235, 235))))
+                    .child(label().text("Add profile").font_size(17.).font_weight(FontWeight::BOLD))
+                    .child(rect().height(Size::px(22.)))
+                    .child(label().text(format!("{} of {MAX}", all.len())).font_size(13.).color(theme().muted)),
+                EventHandler::new(move |()| open("new".into(), None, free)),
+            ));
+        }
         let ctx2 = ctx.clone();
+        let body = match current.as_deref() {
+            Some("new") => editor("new".into(), None),
+            Some(id) => editor(id.to_owned(), all.iter().find(|(p, _)| p == id).map(|(_, i)| i.clone())),
+            None => rect()
+                .width(Size::fill())
+                .spacing(12.)
+                .children(tiles.chunks(if phone { 2 } else { 6 }).map(|row| rect().width(Size::fill()).horizontal().content(Content::Flex).spacing(12.).children(row.to_vec()).into_element()))
+                .into_element(),
+        };
         rect()
             .width(Size::fill())
             .spacing(12.)
             .child(heading("PROFILES"))
             .child(label().text("Each profile has its own My List, watch history, recommendations, settings and theme. Addons and the account are shared.").font_size(13.).color(theme().muted).max_width(Size::px(720.)))
-            .children(rows)
-            .child(match (current.as_deref() == Some("new"), all.len() < MAX) {
-                (true, _) => editor("new".into(), None),
-                (false, true) => rect().child(Focusable::new(button("Add profile", theme().primary.0, theme().primary.1), move |()| open("new".into(), None, free))).into_element(),
-                (false, false) => label().text(format!("That's the most profiles an account can have ({MAX}).")).font_size(13.).color(theme().muted).into_element(),
+            .child(body)
+            .maybe(current.is_none(), |el| {
+                el.child(heading("ASK FOR PIN AGAIN")).child(
+                    card().spacing(4.).child(label().text("When a profile with a PIN asks for it again, on this device.").font_size(13.).color(theme().muted).margin(Gaps::new(0., 0., 6., 0.))).children(AGAIN.iter().map(|(id, text, value)| {
+                        let (on, ctx, id, value) = (*again_now.read() == *value, ctx2.clone(), *id, *value);
+                        Focusable {
+                            radius: 8.,
+                            ..Focusable::new(
+                                rect().horizontal().cross_align(Alignment::Center).spacing(10.).padding(Gaps::new(7., 8., 7., 8.))
+                                    .child(rect().width(Size::px(18.)).height(Size::px(18.)).corner_radius(9.).center().border(Border::new().fill(if on { theme().accent.into() } else { Color::from((255, 255, 255, 0.5)) }).width(2.)).maybe(on, |el| el.child(rect().width(Size::px(8.)).height(Size::px(8.)).corner_radius(4.).background(theme().accent))))
+                                    .child(label().text(*text).font_size(15.)),
+                                move |()| {
+                                    let _ = ctx.store.set_meta("pin_again", Some(id));
+                                    again_now.set(value);
+                                },
+                            )
+                        }
+                        .into_element()
+                    })),
+                )
             })
-            .child(heading("ASK FOR PIN AGAIN"))
-            .child(
-                card().child(label().text("When a profile with a PIN asks for it again, on this device.").font_size(13.).color(theme().muted)).children(AGAIN.iter().map(|(id, text, value)| {
-                    let (on, ctx, id, value) = (*again_now.read() == *value, ctx2.clone(), *id, *value);
-                    Focusable {
-                        radius: 8.,
-                        ..Focusable::new(
-                            rect().horizontal().cross_align(Alignment::Center).spacing(10.).padding(Gaps::new(6., 8., 6., 8.))
-                                .child(rect().width(Size::px(16.)).height(Size::px(16.)).corner_radius(8.).border(Border::new().fill((255, 255, 255, 0.6)).width(2.)).maybe(on, |el| el.background((255, 255, 255))))
-                                .child(label().text(*text).font_size(15.)),
-                            move |()| {
-                                let _ = ctx.store.set_meta("pin_again", Some(id));
-                                again_now.set(value);
-                            },
-                        )
-                    }
-                    .into_element()
-                })),
-            )
     }
 }
 
@@ -576,8 +692,8 @@ mod tests {
     fn the_list_starts_with_the_main_profile_and_drops_deleted_ones() {
         let store = Store::in_memory().unwrap();
         let main = store.create_profile("Me").unwrap().id;
-        assert_eq!(list(&store, &main), [(main.clone(), Info { name: "Me".into(), colour: 0, pin: None, manage_addons: true, created: 0 })]);
-        let kid = Info { name: "Kid".into(), colour: 3, pin: None, manage_addons: false, created: 20 };
+        assert_eq!(list(&store, &main), [(main.clone(), Info { name: "Me".into(), colour: 0, avatar: None, pin: None, manage_addons: true, created: 0 })]);
+        let kid = Info { name: "Kid".into(), colour: 3, avatar: None, pin: None, manage_addons: false, created: 20 };
         let guest = Info { name: "Guest".into(), created: 10, ..kid.clone() };
         save(&store, &main, "pkid", Some(&kid));
         save(&store, &main, "pguest", Some(&guest));
@@ -595,7 +711,7 @@ mod tests {
     fn a_pin_is_asked_for_as_the_setting_says() {
         let store = Store::in_memory().unwrap();
         let main = store.create_profile("Me").unwrap().id;
-        let open = Info { name: "Open".into(), colour: 0, pin: None, manage_addons: true, created: 1 };
+        let open = Info { name: "Open".into(), colour: 0, avatar: None, pin: None, manage_addons: true, created: 1 };
         let shut = Info { pin: Some(pin_hash(&main, "pshut", "1234")), ..open.clone() };
         assert!(!needs_pin(&store, &main, "popen", &open));
         assert!(needs_pin(&store, &main, "pshut", &shut), "every time, by default");
@@ -621,7 +737,7 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let main = store.create_profile("Me").unwrap().id;
         assert!(!start(&store, &main).2);
-        let kid = Info { name: "Kid".into(), colour: 3, pin: None, manage_addons: false, created: 20 };
+        let kid = Info { name: "Kid".into(), colour: 3, avatar: None, pin: None, manage_addons: false, created: 20 };
         save(&store, &main, "pkid", Some(&kid));
         store.set_meta("active_profile", Some("pkid")).unwrap();
         assert_eq!(start(&store, &main), ("pkid".to_owned(), kid, true));
