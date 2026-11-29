@@ -139,12 +139,25 @@ pub fn active_link(route: &Route) -> Option<NavLink> {
     }
 }
 
-/// A nav link whose colour eases on hover.
+/// How the current page's link is marked in the top bar.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Bold,
+    Underline,
+    Dot,
+    /// A rounded patch behind it.
+    Chip,
+}
+
+/// A nav link whose colour eases on hover: its text, or its icon in the header styles that use icons.
 #[derive(PartialEq)]
 struct NavItem {
     text: &'static str,
     to: Route,
     active: bool,
+    /// Drawn as this icon instead of the text.
+    icon: Option<&'static str>,
+    mark: Mark,
 }
 
 impl Component for NavItem {
@@ -156,60 +169,138 @@ impl Component for NavItem {
             AnimColor::new(c(from), c(to)).time(HOVER_MS)
         });
         let to = self.to.clone();
+        let c: Color = (&*color.read()).into();
+        let face = match self.icon {
+            Some(svg) => rect().padding(Gaps::new_all(6.)).child(SvgViewer::new(svg.as_bytes()).width(Size::px(22.)).height(Size::px(22.)).stroke(c)),
+            None => rect().child(label().text(self.text).font_size(15.).color(c).maybe(self.active, |el| el.font_weight(FontWeight::BOLD))),
+        };
+        let shown = if self.active { theme().accent.into() } else { Color::TRANSPARENT };
+        let face = match self.mark {
+            Mark::Bold => face,
+            Mark::Underline => face.cross_align(Alignment::Center).spacing(4.).child(rect().width(Size::px(18.)).height(Size::px(2.)).corner_radius(1.).background(shown)),
+            Mark::Dot => face.cross_align(Alignment::Center).spacing(3.).child(rect().width(Size::px(5.)).height(Size::px(5.)).corner_radius(2.5).background(shown)),
+            Mark::Chip => rect().padding(Gaps::new(6., 14., 6., 14.)).corner_radius(16.).maybe(self.active, |el| el.background(theme().raised)).child(face),
+        };
         // Focusable rather than a plain link, so a TV remote reaches it too.
         Focusable {
-            radius: 4.,
+            radius: if self.mark == Mark::Chip { 16. } else { 4. },
             grow: 1.,
-            ..Focusable::new(
-                label()
-                    .text(self.text)
-                    .font_size(15.)
-                    .color(&*color.read())
-                    .maybe(self.active, |el| el.font_weight(FontWeight::BOLD))
-                    .on_pointer_enter(move |_| hovered.set(true))
-                    .on_pointer_leave(move |_| hovered.set(false)),
-                move |()| drop(RouterContext::get().push(to.clone())),
-            )
+            ..Focusable::new(face.on_pointer_enter(move |_| hovered.set(true)).on_pointer_leave(move |_| hovered.set(false)), move |()| drop(RouterContext::get().push(to.clone())))
         }
     }
 }
 
+/// What sits behind the top bar.
+#[derive(Clone, Copy, PartialEq)]
+enum Behind {
+    /// The page's colour, with a line under it.
+    Solid,
+    /// The page's colour fading out downwards: artwork runs up under the links.
+    Fade,
+    /// The cards' colour, see-through.
+    Glass,
+    Nothing,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    /// Edge to edge.
+    Bar,
+    /// One rounded bar floating under the top edge.
+    Pill,
+    /// Two of them: the links, and the tools.
+    Islands,
+}
+
+/// One look of the Netflix layout's top bar.
+struct Header {
+    id: &'static str,
+    name: &'static str,
+    behind: Behind,
+    shape: Shape,
+    /// The links in the middle, not beside the logo.
+    centred: bool,
+    /// Search, My List and Addons as icons, not words.
+    icons: bool,
+    mark: Mark,
+    /// The line under the bar in the theme's accent colour.
+    accent_line: bool,
+}
+
+const STYLES: [Header; 10] = [
+    Header { id: "solid", name: "Classic", behind: Behind::Solid, shape: Shape::Bar, centred: false, icons: false, mark: Mark::Bold, accent_line: false },
+    Header { id: "icons", name: "Icons", behind: Behind::Solid, shape: Shape::Bar, centred: false, icons: true, mark: Mark::Underline, accent_line: false },
+    Header { id: "centred", name: "Centred", behind: Behind::Solid, shape: Shape::Bar, centred: true, icons: true, mark: Mark::Bold, accent_line: false },
+    Header { id: "tabs", name: "Tabs", behind: Behind::Solid, shape: Shape::Bar, centred: false, icons: false, mark: Mark::Chip, accent_line: false },
+    Header { id: "accent", name: "Accent line", behind: Behind::Solid, shape: Shape::Bar, centred: false, icons: false, mark: Mark::Underline, accent_line: true },
+    Header { id: "clear", name: "See-through", behind: Behind::Fade, shape: Shape::Bar, centred: false, icons: true, mark: Mark::Bold, accent_line: false },
+    Header { id: "minimal", name: "Minimal", behind: Behind::Nothing, shape: Shape::Bar, centred: true, icons: true, mark: Mark::Dot, accent_line: false },
+    Header { id: "glass", name: "Glass", behind: Behind::Glass, shape: Shape::Bar, centred: false, icons: true, mark: Mark::Underline, accent_line: false },
+    Header { id: "pill", name: "Floating", behind: Behind::Glass, shape: Shape::Pill, centred: true, icons: true, mark: Mark::Chip, accent_line: false },
+    Header { id: "islands", name: "Islands", behind: Behind::Glass, shape: Shape::Islands, centred: false, icons: true, mark: Mark::Chip, accent_line: false },
+];
+
+/// The top bar looks to pick from (Settings, Themes): id and name.
+pub fn headers() -> impl Iterator<Item = (&'static str, &'static str)> {
+    STYLES.iter().map(|h| (h.id, h.name))
+}
+
 /// `compact` (a narrow window) tightens the margins and gaps so every link still fits on one line.
 pub fn nav(active: Option<NavLink>, ctx: &Ctx, compact: bool) -> Rect {
-    let link = move |which: NavLink, text: &'static str, to: Route| NavItem { text, to, active: active == Some(which) };
+    let chosen = ctx.header.read().clone();
+    let h = STYLES.iter().find(|h| h.id == chosen).unwrap_or(&STYLES[0]);
+    let (mark, icons) = (h.mark, h.icons);
+    let link = move |which: NavLink, text: &'static str, to: Route| NavItem { text, to, active: active == Some(which), icon: None, mark };
+    let tool = move |which: NavLink, text: &'static str, svg: &'static str, to: Route| NavItem { text, to, active: active == Some(which), icon: icons.then_some(svg), mark: Mark::Bold };
     let side = if compact { 20. } else { 48. };
-    rect()
-        .position(Position::new_absolute().top(0.).left(0.))
-        .width(Size::fill())
-        .height(Size::px(NAV_H))
-        .padding(Gaps::new(0., side, 0., side))
+    let gap = if mark == Mark::Chip { 4. } else if compact { 14. } else { 28. };
+    let links = rect()
         .horizontal()
-        .content(Content::Flex)
         .cross_align(Alignment::Center)
-        .spacing(if compact { 14. } else { 28. })
-        .background(theme().bg)
-        .border(Border::new().fill(theme().border).width(BorderWidth { top: 0., right: 0., bottom: 1., left: 0. }))
-        .child(
-            Link::new(Route::Home).child(logo(52.)),
-        )
+        .spacing(gap)
         .child(link(NavLink::Home, "Home", Route::Home))
         .child(link(NavLink::Series, "Series", Route::Browse { kind: "series".into() }))
         .child(link(NavLink::Movies, "Movies", Route::Browse { kind: "movie".into() }))
-        .child(link(NavLink::Friends, "Friends", Route::Friends))
-        .child(rect().width(Size::flex(1.)))
-        .child(
-            rect()
-                .horizontal()
-                .cross_align(Alignment::Center)
-                .spacing(if compact { 12. } else { 24. })
-                .child(link(NavLink::MyList, "My List", Route::MyList))
-                .child(link(NavLink::Addons, "Addons", Route::Addons))
-                .child(link(NavLink::Search, "Search", Route::Search))
-                .maybe(crate::downloads::supported(), |el| el.child(DownloadsButton { size: 38. }))
-                .child(ProfileButton { active: matches!(active, Some(NavLink::Account | NavLink::Settings)), rail: false })
-                // Android apps are always full screen.
-                .maybe_child((!cfg!(target_os = "android")).then(|| fullscreen_button(ctx))),
-        )
+        .child(link(NavLink::Friends, "Friends", Route::Friends));
+    let tools = rect()
+        .horizontal()
+        .cross_align(Alignment::Center)
+        .spacing(if icons { 8. } else if compact { 12. } else { 24. })
+        .child(tool(NavLink::Search, "Search", ICON_SEARCH, Route::Search))
+        .child(tool(NavLink::MyList, "My List", ICON_LIBRARY, Route::MyList))
+        .child(tool(NavLink::Addons, "Addons", ICON_ADDONS, Route::Addons))
+        .maybe(crate::downloads::supported(), |el| el.child(DownloadsButton { size: 38. }))
+        .child(ProfileButton { active: matches!(active, Some(NavLink::Account | NavLink::Settings)), rail: false })
+        // Android apps are always full screen.
+        .maybe_child((!cfg!(target_os = "android")).then(|| fullscreen_button(ctx)));
+    let floating = h.shape != Shape::Bar;
+    let logo = Link::new(Route::Home).child(logo(if floating { 40. } else { 52. }));
+    let row = || rect().horizontal().content(Content::Flex).cross_align(Alignment::Center);
+    let bar = row().position(Position::new_absolute().top(0.).left(0.)).width(Size::fill()).height(Size::px(NAV_H));
+    let (r, g, b) = theme().bg;
+    let glass = (theme().surface.0, theme().surface.1, theme().surface.2, 0.9);
+    let space = || rect().width(Size::flex(1.));
+    // The logo and links, with the links pushed to the middle when the style centres them.
+    let lead = |el: Rect, logo: Link, links: Rect| if h.centred { el.child(logo).child(space()).child(links).child(space()) } else { el.child(logo).child(rect().width(Size::px(gap.max(16.)))).child(links).child(space()) };
+    if floating {
+        let island = || row().height(Size::fill()).padding(Gaps::new(0., 12., 0., 16.)).corner_radius(NAV_H / 2.).background(glass).border(Border::new().fill((255, 255, 255, 0.12)).width(1.));
+        let bar = bar.padding(Gaps::new(10., side, 6., side));
+        return if h.shape == Shape::Pill {
+            bar.child(lead(island().width(Size::fill()), logo, links).child(tools))
+        } else {
+            bar.child(island().child(logo).child(rect().width(Size::px(12.))).child(links)).child(space()).child(island().child(tools))
+        };
+    }
+    let bar = bar.padding(Gaps::new(0., side, 0., side));
+    let line = |fill: Color, width: f32| Border::new().fill(fill).width(BorderWidth { top: 0., right: 0., bottom: width, left: 0. });
+    let bar = match h.behind {
+        Behind::Solid if h.accent_line => bar.background(theme().bg).border(line(theme().accent.into(), 2.)),
+        Behind::Solid => bar.background(theme().bg).border(line(theme().border.into(), 1.)),
+        Behind::Fade => bar.background(LinearGradient::new().angle(0.).stop(((r, g, b, 0.92), 0.)).stop(((r, g, b, 0.75), 45.)).stop(((r, g, b, 0.), 100.))),
+        Behind::Glass => bar.background(glass).border(line(Color::from((255, 255, 255, 0.1)), 1.)),
+        Behind::Nothing => bar,
+    };
+    lead(bar, logo, links).child(tools)
 }
 
 /// Featured titles cross-fading every few seconds, Netflix billboard style.

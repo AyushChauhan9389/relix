@@ -110,9 +110,29 @@ impl Component for Gallery {
         let grid = |themes: Vec<Element>| rect().width(Size::fill()).spacing(12.).children(themes.chunks(if phone { 1 } else { 3 }).map(|row| rect().horizontal().spacing(12.).children(row.to_vec()).into_element()));
         let heading = |text: &'static str| label().text(text).font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.));
         let own = ctx.custom_themes();
+        let header = ctx.header.read().clone();
         rect()
             .width(Size::fill())
             .spacing(12.)
+            .child(heading("TOP BAR"))
+            .child(label().text("How the bar at the top looks in themes with the top bar layout, on computers and TVs.").font_size(13.).color(theme().muted))
+            .children(crate::home::headers().collect::<Vec<_>>().chunks(if phone { 3 } else { 5 }).map(|row| {
+                rect()
+                    .horizontal()
+                    .spacing(6.)
+                    .children(row.iter().map(|(id, name)| {
+                        let (on, ctx, id) = (header == *id, ctx.clone(), *id);
+                        Focusable {
+                            radius: 8.,
+                            ..Focusable::new(
+                                rect().padding(if phone { Gaps::new(8., 10., 8., 10.) } else { Gaps::new(8., 16., 8., 16.) }).corner_radius(8.).background(if on { Color::WHITE } else { theme().raised.into() }).child(label().text(*name).font_size(14.).font_weight(FontWeight::BOLD).color(if on { (0, 0, 0) } else { (225, 225, 225) })),
+                                move |()| ctx.set_header(id),
+                            )
+                        }
+                        .into_element()
+                    }))
+                    .into_element()
+            }))
             .child(heading("BUILT IN"))
             .child(grid(theme::built_in().iter().map(|(id, t)| card(id, t, false)).collect()))
             .child(heading("YOUR THEMES"))
