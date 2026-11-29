@@ -10,7 +10,8 @@ pub struct Store {
     db: Connection,
 }
 
-// ponytail: one implicit profile for now (profiles UI removed); records keep the id so profiles can return.
+/// The main profile: every install has one, and the account's other profiles are its records
+/// (profiles.rs, ADR 0011).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub id: String,
@@ -24,6 +25,20 @@ pub struct Record {
     pub kind: String,
     pub key: String,
     pub value: String,
+}
+
+/// What a pull changed: the kinds of the profile in use, and of the main profile (the account's:
+/// addons, the profile list). The same when the main profile is the one in use.
+#[derive(Debug, Default, PartialEq)]
+pub struct Changed {
+    pub mine: Vec<String>,
+    pub account: Vec<String>,
+}
+
+/// The kind a record syncs under: the main profile's as it is, another's behind its id, so the
+/// server (and versions before profiles) need to know nothing about profiles.
+pub fn server_kind(main: &str, r: &Record) -> String {
+    if r.profile == main { r.kind.clone() } else { format!("p/{}/{}", r.profile, r.kind) }
 }
 
 impl Store {
@@ -157,19 +172,24 @@ impl Store {
         Ok(self.meta("last_seq")?.and_then(|s| s.parse().ok()).unwrap_or(0))
     }
 
-    /// Applies records pulled from the server; returns the kinds that changed.
+    /// Applies records pulled from the server; returns the kinds that changed. `main` is the
+    /// main profile: another profile's records arrive under `p/<id>/<kind>` ([`server_kind`]).
     /// Local edits not yet pushed are kept (they're newer), except on the first sync after
     /// signing in (`first`), when the account's copy beats this device's defaults.
-    pub fn apply_pulled(&self, profile: &str, records: &[SyncedRecord], first: bool) -> Result<Vec<String>> {
+    pub fn apply_pulled(&self, main: &str, active: &str, records: &[SyncedRecord], first: bool) -> Result<Changed> {
         // One transaction: a first sync can bring the whole account's history.
         let tx = self.db.unchecked_transaction()?;
-        let mut changed: Vec<String> = vec![];
+        let mut changed = Changed::default();
         for r in records {
+            let (profile, kind) = match r.kind.strip_prefix("p/").and_then(|rest| rest.split_once('/')) {
+                Some((id, kind)) => (id, kind),
+                None => (main, r.kind.as_str()),
+            };
             let local: Option<(bool, String)> = self
                 .db
                 .query_row(
                     "SELECT dirty, value FROM records WHERE profile = ?1 AND kind = ?2 AND key = ?3",
-                    params![profile, r.kind, r.key],
+                    params![profile, kind, r.key],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
@@ -182,7 +202,7 @@ impl Store {
             if local.as_ref().is_some_and(|(_, v)| *v == r.value) {
                 self.db.execute(
                     "UPDATE records SET seq = ?4, dirty = 0 WHERE profile = ?1 AND kind = ?2 AND key = ?3",
-                    params![profile, r.kind, r.key, r.seq as i64],
+                    params![profile, kind, r.key, r.seq as i64],
                 )?;
                 continue;
             }
@@ -191,10 +211,12 @@ impl Store {
                  VALUES (?1, ?2, ?3, ?4, ?5, 0, (SELECT coalesce(max(updated), 0) + 1 FROM records))
                  ON CONFLICT (profile, kind, key) DO UPDATE
                  SET value = excluded.value, seq = excluded.seq, dirty = 0, updated = excluded.updated",
-                params![profile, r.kind, r.key, r.value, r.seq as i64],
+                params![profile, kind, r.key, r.value, r.seq as i64],
             )?;
-            if !changed.contains(&r.kind) {
-                changed.push(r.kind.clone());
+            for (list, of) in [(&mut changed.mine, active), (&mut changed.account, main)] {
+                if profile == of && !list.iter().any(|k| k == kind) {
+                    list.push(kind.to_owned());
+                }
             }
         }
         if let Some(max) = records.iter().map(|r| r.seq).max().filter(|m| *m > self.last_seq().unwrap_or(0)) {
@@ -205,6 +227,12 @@ impl Store {
     }
 
     /// Marks pushed records clean with their server seq, unless they changed again since being sent.
+    /// Forgets a deleted profile's records on this device.
+    pub fn forget_profile(&self, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM records WHERE profile = ?1", params![id])?;
+        Ok(())
+    }
+
     pub fn mark_pushed(&self, sent: &[Record], seqs: &[u64]) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         for (r, seq) in sent.iter().zip(seqs) {
@@ -267,8 +295,8 @@ mod tests {
     fn pulled_records_apply_and_are_clean() {
         let store = Store::in_memory().unwrap();
         let p = store.create_profile("Me").unwrap();
-        let changed = store.apply_pulled(&p.id, &[synced("library", "tt1", "\"x\"", 7)], false).unwrap();
-        assert_eq!(changed, ["library"]);
+        let changed = store.apply_pulled(&p.id, &p.id, &[synced("library", "tt1", "\"x\"", 7)], false).unwrap();
+        assert_eq!(changed.mine, ["library"]);
         assert_eq!(store.get::<String>(&p.id, "library", "tt1").unwrap().as_deref(), Some("x"));
         assert!(store.dirty().unwrap().is_empty());
         assert_eq!(store.last_seq().unwrap(), 7);
@@ -278,9 +306,9 @@ mod tests {
     fn our_own_push_coming_back_changes_nothing() {
         let store = Store::in_memory().unwrap();
         let p = store.create_profile("Me").unwrap();
-        store.apply_pulled(&p.id, &[synced("settings", "look", "\"stremio\"", 3)], false).unwrap();
-        let changed = store.apply_pulled(&p.id, &[synced("settings", "look", "\"stremio\"", 9)], false).unwrap();
-        assert!(changed.is_empty(), "same value pulled again must not count as a change");
+        store.apply_pulled(&p.id, &p.id, &[synced("settings", "look", "\"stremio\"", 3)], false).unwrap();
+        let changed = store.apply_pulled(&p.id, &p.id, &[synced("settings", "look", "\"stremio\"", 9)], false).unwrap();
+        assert!(changed.mine.is_empty(), "same value pulled again must not count as a change");
         assert_eq!(store.last_seq().unwrap(), 9);
     }
 
@@ -289,7 +317,7 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let p = store.create_profile("Me").unwrap();
         store.put(&p.id, "watched", "tt1:1:1", &true).unwrap();
-        store.apply_pulled(&p.id, &[synced("watched", "tt1:1:1", "false", 3)], false).unwrap();
+        store.apply_pulled(&p.id, &p.id, &[synced("watched", "tt1:1:1", "false", 3)], false).unwrap();
         assert_eq!(store.get::<bool>(&p.id, "watched", "tt1:1:1").unwrap(), Some(true));
         assert_eq!(store.dirty().unwrap().len(), 1, "still waiting to be pushed");
     }
@@ -300,7 +328,7 @@ mod tests {
         let p = store.create_profile("Me").unwrap();
         store.put(&p.id, "addons", "list", &"defaults").unwrap();
         store.put(&p.id, "library", "only-here", &true).unwrap();
-        store.apply_pulled(&p.id, &[synced("addons", "list", "\"mine\"", 4)], true).unwrap();
+        store.apply_pulled(&p.id, &p.id, &[synced("addons", "list", "\"mine\"", 4)], true).unwrap();
         assert_eq!(store.get::<String>(&p.id, "addons", "list").unwrap().as_deref(), Some("mine"));
         let dirty: Vec<String> = store.dirty().unwrap().into_iter().map(|r| r.key).collect();
         assert_eq!(dirty, ["only-here"], "local-only records still get pushed");
@@ -317,6 +345,27 @@ mod tests {
         store.mark_pushed(&sent, &[10, 11]).unwrap();
         let dirty: Vec<String> = store.dirty().unwrap().into_iter().map(|r| r.key).collect();
         assert_eq!(dirty, ["b"]);
+    }
+
+    #[test]
+    fn another_profiles_records_sync_behind_its_id() {
+        let store = Store::in_memory().unwrap();
+        let main = store.create_profile("Me").unwrap().id;
+        // Going up: the main profile's kinds are plain, another profile's carry its id.
+        store.put(&main, "library", "tt1", &true).unwrap();
+        store.put("pkid", "library", "tt2", &true).unwrap();
+        let kinds: Vec<String> = store.dirty().unwrap().iter().map(|r| server_kind(&main, r)).collect();
+        assert_eq!(kinds, ["library", "p/pkid/library"]);
+        // Coming down: each lands in its own profile, and only the profile in use reports a change.
+        let pulled = [synced("p/pkid/progress", "tt9", "1", 5), synced("profiles", "pkid", "{}", 6), synced("progress", "tt8", "2", 7)];
+        let changed = store.apply_pulled(&main, "pkid", &pulled, false).unwrap();
+        assert_eq!(changed, Changed { mine: vec!["progress".into()], account: vec!["profiles".into(), "progress".into()] });
+        assert_eq!(store.get::<u8>("pkid", "progress", "tt9").unwrap(), Some(1));
+        assert_eq!(store.get::<u8>(&main, "progress", "tt9").unwrap(), None);
+        assert_eq!(store.get::<u8>(&main, "progress", "tt8").unwrap(), Some(2));
+        store.forget_profile("pkid").unwrap();
+        assert_eq!(store.get::<u8>("pkid", "progress", "tt9").unwrap(), None);
+        assert_eq!(store.get::<u8>(&main, "progress", "tt8").unwrap(), Some(2));
     }
 
     #[test]

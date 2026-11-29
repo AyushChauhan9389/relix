@@ -149,8 +149,8 @@ impl Component for Player {
         });
         // Settings > Skip intros automatically: each intro is skipped once as it starts; seeking back
         // into one plays it.
-        let auto = use_hook(|| ctx.store.get::<bool>(&ctx.profile, "settings", "auto_skip_intro").ok().flatten().unwrap_or(false));
-        let offer_smaller = use_hook(|| ctx.store.get::<bool>(&ctx.profile, "settings", "offer_smaller").ok().flatten().unwrap_or(true));
+        let auto = use_hook(|| ctx.store.get::<bool>(&ctx.profile(), "settings", "auto_skip_intro").ok().flatten().unwrap_or(false));
+        let offer_smaller = use_hook(|| ctx.store.get::<bool>(&ctx.profile(), "settings", "offer_smaller").ok().flatten().unwrap_or(true));
         use_side_effect({
             let ctx = ctx.clone();
             let mut skipped = use_state(Vec::<f64>::new);

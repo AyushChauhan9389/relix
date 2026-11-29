@@ -171,9 +171,9 @@ pub fn taste(store: &Store, profile: &str) -> Taste {
 pub async fn find_new_episodes(ctx: crate::Ctx) {
     use freya::prelude::WritableUtils;
     use relix_proto::addon::{MetaResponse, ResourceRequest, route};
-    let states: Vec<WatchState> = ctx.store.list::<Option<WatchState>>(&ctx.profile, "progress").unwrap_or_default().into_iter().filter_map(|(_, s)| s).collect();
+    let states: Vec<WatchState> = ctx.store.list::<Option<WatchState>>(&ctx.profile(), "progress").unwrap_or_default().into_iter().filter_map(|(_, s)| s).collect();
     let watched: std::collections::HashSet<String> =
-        ctx.store.list::<bool>(&ctx.profile, "watched").unwrap_or_default().into_iter().filter(|(_, w)| *w).map(|(id, _)| id).collect();
+        ctx.store.list::<bool>(&ctx.profile(), "watched").unwrap_or_default().into_iter().filter(|(_, w)| *w).map(|(id, _)| id).collect();
     let addons = ctx.all_addons();
     let mut found = std::collections::HashSet::new();
     for state in states.iter().filter(|s| s.title.r#type == "series").take(30) {

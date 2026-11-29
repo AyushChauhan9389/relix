@@ -6,7 +6,12 @@ use crate::motion::busy;
 use crate::{Ctx, debug, update};
 use crate::theme::theme;
 
-/// App settings: the theme (synced with the account) and updates.
+thread_local! {
+    /// The tab Settings was last on.
+    static TAB: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// App settings: updates and the device (General), themes, features, and profiles.
 #[derive(PartialEq)]
 pub struct Settings;
 
@@ -36,19 +41,24 @@ impl Component for Settings {
                 });
             }
         };
-        let mut tab = use_state(|| 0u8);
-        let features = *tab.read() == 1;
+        // Remembered across remounts: using a theme redraws every page, this one included.
+        let mut tab = use_state(|| TAB.with(std::cell::Cell::get));
+        let shown = *tab.read();
+        let features = shown == 1;
         let tab_pill = |which: u8, name: &'static str| {
             let on = *tab.read() == which;
             Focusable {
                 radius: 6.,
                 ..Focusable::new(
                     rect()
-                        .padding(Gaps::new(8., 18., 8., 18.))
+                        .padding(if phone { Gaps::new(8., 10., 8., 10.) } else { Gaps::new(8., 18., 8., 18.) })
                         .corner_radius(6.)
                         .maybe(on, |el| el.background((255, 255, 255)))
                         .child(label().text(name).font_size(14.).font_weight(FontWeight::BOLD).color(if on { (0, 0, 0) } else { theme().muted })),
-                    move |()| tab.set(which),
+                    move |()| {
+                        TAB.with(|t| t.set(which));
+                        tab.set(which);
+                    },
                 )
             }
             .into_element()
@@ -69,17 +79,20 @@ impl Component for Settings {
                             .corner_radius(8.)
                             .background(theme().raised)
                             .child(tab_pill(0, "General"))
-                            .child(tab_pill(1, "Features")),
+                            .child(tab_pill(2, "Themes"))
+                            .child(tab_pill(1, "Features"))
+                            // Only the main profile manages profiles.
+                            .maybe(ctx.is_main(), |el| el.child(tab_pill(3, "Profiles"))),
                     )
+                    .maybe(shown == 2, |el| el.child(crate::themes::Gallery))
+                    .maybe(shown == 3 && ctx.is_main(), |el| el.child(crate::profiles::Manage))
                     .maybe(features, |el| {
                         el.child(privacy("auto_skip_intro", false, "Skip intros and credits automatically", "Jumps past intros, and starts the next episode 10 seconds into the credits, when the video marks them. Off: Skip Intro and Next Episode buttons show instead."))
                             .child(privacy("hide_animation", false, "Hide animation", "Leaves animated films and series (other than anime) out of For You, Trending and the Movies and Series pages. Search still finds them."))
                             .child(privacy("hide_anime", false, "Hide anime", "Leaves Japanese animation out of the same places. Search still finds it."))
                             .child(privacy("offer_smaller", true, "Offer a smaller version on slow connections", "When a stream stalls 3 times, the player shows a button that continues in a smaller version sized to your connection's speed. Not in Watch Together."))
                     })
-                    .maybe(!features, |el| { el
-                    .child(label().text("APPEARANCE").font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.)))
-                    .child(crate::themes::picker(&ctx))
+                    .maybe(shown == 0, |el| { el
                     .child(label().text("UPDATES").font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.)))
                     .child(
                         rect()
@@ -230,7 +243,7 @@ impl Component for Privacy {
     fn render(&self) -> impl IntoElement {
         let ctx = use_consume::<Ctx>();
         let (key, default) = (self.key, self.default);
-        let mut on = use_state(|| ctx.store.get::<bool>(&ctx.profile, "settings", key).ok().flatten().unwrap_or(default));
+        let mut on = use_state(|| ctx.store.get::<bool>(&ctx.profile(), "settings", key).ok().flatten().unwrap_or(default));
         rect()
             .width(Size::fill())
             .max_width(Size::px(720.))
@@ -249,7 +262,7 @@ impl Component for Privacy {
                     .child(label().text(self.about).font_size(13.).color(theme().muted)),
             )
             .child(Switch::new(WritableSetter::new(on.into_readable(), move |value| {
-                if let Err(e) = ctx.store.put(&ctx.profile, "settings", key, &value) {
+                if let Err(e) = ctx.store.put(&ctx.profile(), "settings", key, &value) {
                     crate::log!("saving setting: {e}");
                 }
                 on.set(value);

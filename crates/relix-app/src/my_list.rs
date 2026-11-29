@@ -22,7 +22,7 @@ impl Component for MyList {
         let new = ctx.new_episodes.read().clone();
         let titles: Vec<MetaPreview> = ctx
             .store
-            .list::<Option<MetaPreview>>(&ctx.profile, "library")
+            .list::<Option<MetaPreview>>(&ctx.profile(), "library")
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(_, m)| m)

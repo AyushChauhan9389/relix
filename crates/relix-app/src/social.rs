@@ -350,8 +350,8 @@ fn handle(ctx: &Ctx, msg: ToClient) {
 
 /// Tells friends what's playing (or nothing), following the viewer's settings.
 pub fn send_presence(ctx: &Ctx) {
-    let hidden = ctx.store.get::<bool>(&ctx.profile, "settings", "appear_offline").ok().flatten().unwrap_or(false);
-    let share = ctx.store.get::<bool>(&ctx.profile, "settings", "share_watching").ok().flatten().unwrap_or(true);
+    let hidden = ctx.store.get::<bool>(&ctx.profile(), "settings", "appear_offline").ok().flatten().unwrap_or(false);
+    let share = ctx.store.get::<bool>(&ctx.profile(), "settings", "share_watching").ok().flatten().unwrap_or(true);
     let watching = ctx.now_playing.peek().as_ref().filter(|_| share).map(|np| np.title.clone());
     send_live(ctx, ToServer::Presence { watching, hidden });
 }

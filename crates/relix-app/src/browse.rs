@@ -113,7 +113,7 @@ fn browse(kind_name: &String, start: usize) -> impl IntoElement + use<> {
         // Read once per visit, not on every render (it's the whole watched history).
         let watched: HashSet<String> = use_hook({
             let ctx = ctx.clone();
-            move || ctx.store.list::<bool>(&ctx.profile, "watched").unwrap_or_default().into_iter().map(|(k, _)| k).collect()
+            move || ctx.store.list::<bool>(&ctx.profile(), "watched").unwrap_or_default().into_iter().map(|(k, _)| k).collect()
         });
 
         // The chips: TMDB first (no addon index; its catalog only lists its genres), then every
@@ -149,7 +149,7 @@ fn browse(kind_name: &String, start: usize) -> impl IntoElement + use<> {
                     // TMDB filters on its side: one request per page, numbered from 1.
                     let page = if reset { 1 } else { skips.peek().first().copied().unwrap_or(0) + 1 };
                     let (f, kind) = (filter.peek().clone(), kind.peek().clone());
-                    let hidden: HashSet<String> = crate::library::not_interested(&ctx.store, &ctx.profile).into_iter().map(|m| m.id).collect();
+                    let hidden: HashSet<String> = crate::library::not_interested(&ctx.store, &ctx.profile()).into_iter().map(|m| m.id).collect();
                     loading.set(true);
                     spawn_in_scope(async move {
                         let found = crate::tmdb::discover(&ctx.http, &kind, &f, page as u32, ctx.tmdb_hide()).await;
@@ -508,7 +508,7 @@ impl Component for Similar {
             let (ctx, seed) = (ctx.clone(), crate::tmdb::Seed { imdb: self.id.clone(), kind: self.kind.clone(), weight: 1 });
             move || {
                 spawn(async move {
-                    let hidden: HashSet<String> = crate::library::not_interested(&ctx.store, &ctx.profile).into_iter().map(|m| m.id).collect();
+                    let hidden: HashSet<String> = crate::library::not_interested(&ctx.store, &ctx.profile()).into_iter().map(|m| m.id).collect();
                     match crate::tmdb::more_like(&ctx.http, &seed, ctx.tmdb_hide()).await {
                         Ok(found) => items.set(found.into_iter().filter(|m| m.id != seed.imdb && !hidden.contains(&m.id)).collect()),
                         Err(e) => {

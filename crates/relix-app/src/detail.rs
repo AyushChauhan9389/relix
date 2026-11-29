@@ -59,7 +59,7 @@ impl Component for Detail {
         });
         // The title's details couldn't be loaded from any addon.
         let mut load_failed = use_state(|| false);
-        let (store, profile) = (ctx.store.clone(), ctx.profile.clone());
+        let (store, profile) = (ctx.store.clone(), ctx.profile());
         let mut watch = use_state(|| store.get::<WatchState>(&profile, "progress", &self.id).ok().flatten());
         let mut watched = use_state(|| {
             let prefix = format!("{}:", self.id);
@@ -113,7 +113,7 @@ impl Component for Detail {
                                     if let Some(vid) = video.peek().clone() {
                                         let mut state = record_playback(title.clone(), &vid, p, None, now());
                                         state.stream_url = watch.peek().as_ref().and_then(|w| w.stream_url.clone());
-                                        if let Err(e) = ctx.store.put(&ctx.profile, "progress", &title.id, &state) {
+                                        if let Err(e) = ctx.store.put(&ctx.profile(), "progress", &title.id, &state) {
                                             crate::log!("saving progress: {e}");
                                         } else if synced_at.elapsed().as_secs() >= 30 {
                                             synced_at = std::time::Instant::now();
@@ -135,7 +135,7 @@ impl Component for Detail {
                         }
                         if let Some(addon) = ctx.all_addons().get(req.addon) {
                             let pref = PreferredStream { addon: addon.manifest.id.clone(), name: req.name.clone().unwrap_or_default() };
-                            if let Err(e) = ctx.store.put(&ctx.profile, "settings", "preferred_stream", &pref) {
+                            if let Err(e) = ctx.store.put(&ctx.profile(), "settings", "preferred_stream", &pref) {
                                 crate::log!("saving preferred stream: {e}");
                             }
                         }
@@ -144,7 +144,7 @@ impl Component for Detail {
                         let duration = watch.peek().as_ref().filter(|w| w.video_id == vid).map_or(0., |w| w.duration);
                         let mut state = record_playback(preview(&m), &vid, Progress { position: start, duration }, None, now());
                         state.stream_url = Some(req.url.clone());
-                        match ctx.store.put(&ctx.profile, "progress", &m.id, &state) {
+                        match ctx.store.put(&ctx.profile(), "progress", &m.id, &state) {
                             Ok(()) => {
                                 watch.set(Some(state));
                                 ctx.refresh_local_rows();
@@ -222,10 +222,10 @@ impl Component for Detail {
                         }
                         let mut state = record_playback(preview(&m), &vid, p, next.clone(), now());
                         state.stream_url = Some(req.url.clone());
-                        let saved = ctx.store.put(&ctx.profile, "progress", &m.id, &state).and_then(|()| {
+                        let saved = ctx.store.put(&ctx.profile(), "progress", &m.id, &state).and_then(|()| {
                             if finished {
                                 watched.write().insert(vid.clone());
-                                ctx.store.put(&ctx.profile, "watched", &vid, &true)?;
+                                ctx.store.put(&ctx.profile(), "watched", &vid, &true)?;
                             }
                             Ok(())
                         });
@@ -303,7 +303,7 @@ impl Component for Detail {
                 let add = !*in_list.peek();
                 // Removal writes `null` rather than deleting, so it can sync.
                 let value = add.then(|| preview(&m));
-                match ctx.store.put(&ctx.profile, "library", &m.id, &value) {
+                match ctx.store.put(&ctx.profile(), "library", &m.id, &value) {
                     Ok(()) => {
                         in_list.set(add);
                         ctx.refresh_local_rows();
@@ -321,7 +321,7 @@ impl Component for Detail {
             move |()| {
                 let Some(m) = meta.peek().clone() else { return };
                 let refuse = !*refused.peek();
-                match ctx.store.put(&ctx.profile, "not_interested", &m.id, &refuse.then(|| preview(&m))) {
+                match ctx.store.put(&ctx.profile(), "not_interested", &m.id, &refuse.then(|| preview(&m))) {
                     Ok(()) => {
                         refused.set(refuse);
                         if refuse {
@@ -446,7 +446,7 @@ impl Component for Detail {
                     return;
                 }
                 let addons = ctx.all_addons();
-                let pref = ctx.store.get::<PreferredStream>(&ctx.profile, "settings", "preferred_stream").ok().flatten();
+                let pref = ctx.store.get::<PreferredStream>(&ctx.profile(), "settings", "preferred_stream").ok().flatten();
                 let pref_addon = pref.as_ref().and_then(|p| addons.iter().position(|a| a.manifest.id == p.addon));
                 if !done && !pref_addon.is_some_and(|i| groups.iter().any(|(a, _)| *a == i)) {
                     return;
@@ -617,7 +617,7 @@ impl Component for Detail {
                             .color(theme().muted),
                         move |()| {
                             let items: Vec<(String, bool)> = ids.iter().map(|id| (id.clone(), !all_done)).collect();
-                            if let Err(e) = ctx.store.put_many(&ctx.profile, "watched", &items) {
+                            if let Err(e) = ctx.store.put_many(&ctx.profile(), "watched", &items) {
                                 crate::log!("saving watched: {e}");
                                 return;
                             }

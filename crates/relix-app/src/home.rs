@@ -351,7 +351,7 @@ fn wide(px: f32) -> Size {
 }
 
 /// A phone held sideways.
-fn short() -> bool {
+pub fn short() -> bool {
     phone() && window_h() < 500.
 }
 
@@ -967,8 +967,13 @@ pub struct ProfileButton {
 impl Component for ProfileButton {
     fn render(&self) -> impl IntoElement {
         let mut open = use_state(|| false);
+        let ctx = use_consume::<Ctx>();
+        let me = ctx.me.read().clone();
+        // Worth offering once there's another profile to go to, or a PIN to lock this one behind.
+        let switch = me.pin.is_some() || crate::profiles::list(&ctx.store, &ctx.main).len() > 1;
         let (rail, size) = (self.rail, if self.rail { 44. } else { 38. });
-        let entry = move |icon: &'static str, text: &'static str, to: Route| Focusable {
+        // `to`: the page it opens; none is Switch profile.
+        let entry = move |icon: &'static str, text: &'static str, to: Option<Route>| Focusable {
             radius: 8.,
             grow: 1.,
             ..Focusable::new(
@@ -981,9 +986,15 @@ impl Component for ProfileButton {
                     .corner_radius(8.)
                     .child(SvgViewer::new(icon.as_bytes()).width(Size::px(20.)).height(Size::px(20.)).stroke((230, 230, 230)))
                     .child(label().text(text).font_size(15.)),
-                move |()| {
-                    open.set(false);
-                    drop(RouterContext::get().push(to.clone()));
+                {
+                    let ctx = ctx.clone();
+                    move |()| {
+                        open.set(false);
+                        match &to {
+                            Some(to) => drop(RouterContext::get().push(to.clone())),
+                            None => ctx.lock(),
+                        }
+                    }
                 },
             )
         };
@@ -993,8 +1004,9 @@ impl Component for ProfileButton {
             .corner_radius(12.)
             .background(theme().surface)
             .border(Border::new().fill(theme().border).width(1.))
-            .child(entry(ICON_ACCOUNT, "Account", Route::Account))
-            .child(entry(ICON_SETTINGS, "Settings", Route::Settings));
+            .maybe(switch, |el| el.child(entry(ICON_FRIENDS, "Switch profile", None)))
+            .child(entry(ICON_ACCOUNT, "Account", Some(Route::Account)))
+            .child(entry(ICON_SETTINGS, "Settings", Some(Route::Settings)));
         let button = Focusable {
             radius: size / 2.,
             rail,
@@ -1006,7 +1018,12 @@ impl Component for ProfileButton {
                     .corner_radius(size / 2.)
                     .background(if bright { theme().raised } else { theme().surface })
                     .border(Border::new().fill(theme().border).width(1.))
-                    .child(SvgViewer::new(ICON_ACCOUNT.as_bytes()).width(Size::px(size / 2.)).height(Size::px(size / 2.)).stroke(if bright { (255, 255, 255) } else { (200, 200, 200) })),
+                    .child(if switch {
+                        // Whose profile this is.
+                        crate::profiles::avatar(&me, size - 6.).into_element()
+                    } else {
+                        SvgViewer::new(ICON_ACCOUNT.as_bytes()).width(Size::px(size / 2.)).height(Size::px(size / 2.)).stroke(if bright { (255, 255, 255) } else { (200, 200, 200) }).into_element()
+                    }),
                 move |()| open.toggle(),
             )
         };
@@ -1071,7 +1088,11 @@ impl Component for NavSheet {
         });
         let v = t.get().value();
         let active = self.active;
-        let entry = move |which: Option<NavLink>, svg: &'static str, text: &'static str, to: Route| {
+        let ctx = use_consume::<Ctx>();
+        let switch = ctx.me.read().pin.is_some() || crate::profiles::list(&ctx.store, &ctx.main).len() > 1;
+        // `to`: the page it opens; none is Switch profile.
+        let entry = move |which: Option<NavLink>, svg: &'static str, text: &'static str, to: Option<Route>| {
+            let ctx = ctx.clone();
             let on = which.is_some() && which == active;
             let c: Color = if on { Color::WHITE } else { Color::from((200, 200, 200)) };
             Focusable {
@@ -1089,7 +1110,10 @@ impl Component for NavSheet {
                         .child(label().text(text).font_size(16.).color(c).maybe(on, |el| el.font_weight(FontWeight::BOLD))),
                     move |()| {
                         open.set(false);
-                        drop(RouterContext::get().push(to.clone()));
+                        match &to {
+                            Some(to) => drop(RouterContext::get().push(to.clone())),
+                            None => ctx.lock(),
+                        }
                     },
                 )
             }
@@ -1100,15 +1124,16 @@ impl Component for NavSheet {
             .width(Size::fill())
             .height(Size::flex(1.))
             .spacing(4.)
-            .child(entry(Some(NavLink::Home), ICON_HOME, "Home", Route::Home))
-            .child(entry(Some(NavLink::Series), ICON_SERIES, "Series", Route::Browse { kind: "series".into() }))
-            .child(entry(Some(NavLink::Movies), ICON_MOVIES, "Movies", Route::Browse { kind: "movie".into() }))
-            .child(entry(Some(NavLink::MyList), ICON_LIBRARY, "My List", Route::MyList))
-            .child(entry(Some(NavLink::Friends), ICON_FRIENDS, "Friends", Route::Friends))
-            .maybe(crate::downloads::supported(), |el| el.child(entry(None, crate::detail::ICON_DOWNLOAD, "Downloads", Route::Downloads)))
+            .child(entry(Some(NavLink::Home), ICON_HOME, "Home", Some(Route::Home)))
+            .child(entry(Some(NavLink::Series), ICON_SERIES, "Series", Some(Route::Browse { kind: "series".into() })))
+            .child(entry(Some(NavLink::Movies), ICON_MOVIES, "Movies", Some(Route::Browse { kind: "movie".into() })))
+            .child(entry(Some(NavLink::MyList), ICON_LIBRARY, "My List", Some(Route::MyList)))
+            .child(entry(Some(NavLink::Friends), ICON_FRIENDS, "Friends", Some(Route::Friends)))
+            .maybe(crate::downloads::supported(), |el| el.child(entry(None, crate::detail::ICON_DOWNLOAD, "Downloads", Some(Route::Downloads))))
             .child(rect().width(Size::fill()).height(Size::px(1.)).margin(Gaps::new(8., 0., 8., 0.)).background(theme().border))
-            .child(entry(Some(NavLink::Account), ICON_ACCOUNT, "Account", Route::Account))
-            .child(entry(Some(NavLink::Settings), ICON_SETTINGS, "Settings", Route::Settings));
+            .child(entry(Some(NavLink::Account), ICON_ACCOUNT, "Account", Some(Route::Account)))
+            .child(entry(Some(NavLink::Settings), ICON_SETTINGS, "Settings", Some(Route::Settings)))
+            .maybe(switch, |el| el.child(entry(None, ICON_FRIENDS, "Switch profile", None)));
         let panel = rect()
             .position(Position::new_absolute().top(0.).left(0.))
             .width(Size::px(w))

@@ -22,6 +22,8 @@ impl Component for Addons {
         let addons = ctx.addons.read().clone();
         let admin = ctx.admin_addons.read().clone();
         let admin_on = *ctx.admin_enabled.read();
+        // A profile that may not manage addons sees what's installed, without the controls.
+        let can = ctx.is_main() || ctx.me.read().manage_addons;
 
         let install = {
             let ctx = ctx.clone();
@@ -60,7 +62,8 @@ impl Component for Addons {
                 .padding(Gaps::new(crate::theme::top(), crate::theme::side(), 48., crate::theme::side()))
                 .spacing(16.)
                 .child(label().text("Addons").font_size(32.).font_weight(FontWeight::BOLD))
-                .child(
+                .maybe(!can, |el| el.child(label().text("This profile can't change addons. The main profile can, and can allow it in Settings, Profiles.").font_size(15.).color(theme().muted)))
+                .maybe(can, |el| el.child(
                     rect()
                         .horizontal()
                         .content(Content::Flex)
@@ -77,12 +80,12 @@ impl Component for Addons {
                                 }))),
                         )
                         .child(Focusable::new(button("Install", theme().primary.0, theme().primary.1), move |()| install(url.read().clone()))),
-                )
+                ))
                 // "Installing…" spins; results are plain text.
                 .maybe_child(status.read().clone().map(|s| {
                     if s.ends_with('…') { busy(&s).into_element() } else { label().text(s).font_size(15.).color(theme().muted).into_element() }
                 }))
-                .children(addons.iter().enumerate().map(|(i, addon)| card(&ctx, &addons, i, addon).into_element()))
+                .children(addons.iter().enumerate().map(|(i, addon)| card(&ctx, &addons, i, addon, can).into_element()))
                 .maybe(!admin.is_empty(), |el| {
                     let ctx = ctx.clone();
                     el.child(
@@ -96,7 +99,7 @@ impl Component for Addons {
                                     .spacing(12.)
                                     .cross_align(Alignment::Center)
                                     .child(label().text("From your server").font_size(22.).font_weight(FontWeight::BOLD))
-                                    .child(Switch::new(WritableSetter::new(ctx.admin_enabled.into_readable(), move |on| ctx.set_admin_enabled(on))))
+                                    .maybe(can, |el| el.child(Switch::new(WritableSetter::new(ctx.admin_enabled.into_readable(), move |on| ctx.set_admin_enabled(on)))))
                                     .child(label().text(if admin_on { "On" } else { "Off" }).font_size(14.).color(theme().muted)),
                             )
                             .child(
@@ -108,13 +111,13 @@ impl Component for Addons {
                             .children(admin.iter().map(|a| admin_card(a, admin_on).into_element())),
                     )
                 })
-                .child(StremioPanel),
+                .maybe(can, |el| el.child(StremioPanel)),
             ))
             .into_element()
     }
 }
 
-fn card(ctx: &Ctx, addons: &[Addon], i: usize, addon: &Addon) -> Rect {
+fn card(ctx: &Ctx, addons: &[Addon], i: usize, addon: &Addon, can: bool) -> Rect {
     let m = &addon.manifest;
     let last = addons.len() - 1;
     let configure_url = m.behavior_hints.configurable.then(|| format!("{}/configure", base_url(&addon.manifest_url)));
@@ -136,7 +139,7 @@ fn card(ctx: &Ctx, addons: &[Addon], i: usize, addon: &Addon) -> Rect {
         )
         .maybe_child(m.description.clone().map(|d| paragraph().max_lines(2).text_overflow(TextOverflow::Ellipsis).font_size(14.).color(theme().muted).span(d)))
         .child(label().text(m.types.join(" · ")).font_size(13.).color(theme().muted))
-        .child(
+        .maybe(can, |el| el.child(
             rect()
                 .horizontal()
                 .spacing(20.)
@@ -154,7 +157,7 @@ fn card(ctx: &Ctx, addons: &[Addon], i: usize, addon: &Addon) -> Rect {
                 .child(action(ctx, addons, "Remove", move |l| {
                     l.remove(i);
                 })),
-        )
+        ))
 }
 
 /// An admin-published addon: read-only here, dimmed while switched off.

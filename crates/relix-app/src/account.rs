@@ -191,7 +191,17 @@ impl Component for Account {
                     .max_width(Size::px(560.))
                     .spacing(16.)
                     .child(label().text("Account").font_size(32.).font_weight(FontWeight::BOLD))
-                    .child(body)
+                    .child(if ctx.is_main() {
+                        body
+                    } else {
+                        // The account is the main profile's to manage.
+                        let (signed_in, ctx) = (account(&ctx.store), ctx.clone());
+                        rect()
+                            .spacing(12.)
+                            .child(label().text(signed_in.map_or("Not signed in".to_owned(), |a| format!("Signed in as {}", a.email))).font_size(20.))
+                            .child(label().text("Only the main profile can sign in or out, or delete the account.").font_size(14.).color(theme().muted))
+                            .child(rect().child(Focusable::new(button("Switch profile", theme().raised, (255, 255, 255)), move |()| ctx.lock())))
+                    })
                     .maybe(*busy.read(), |el| el.child(crate::motion::busy("Working…")))
                     .maybe_child(error.read().clone().map(|e| label().text(e).font_size(15.).color(crate::theme::ERROR))),
             )

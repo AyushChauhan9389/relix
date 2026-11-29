@@ -47,52 +47,79 @@ fn dot(c: Rgb, size: f32) -> Rect {
     rect().width(Size::px(size)).height(Size::px(size)).corner_radius(size / 2.).background(c).border(Border::new().fill((255, 255, 255, 0.25)).width(1.))
 }
 
-/// Settings' theme card: every theme as a chip (the one in use outlined), New theme, and Edit for
-/// the viewer's own.
-pub fn picker(ctx: &Ctx) -> Rect {
-    let (current, _) = ctx.theme.read().clone();
-    let mut all: Vec<(String, Custom, bool)> = theme::built_in().into_iter().map(|(id, t)| (id.to_owned(), t, false)).collect();
-    all.extend(ctx.custom_themes().into_iter().map(|(id, t)| (id, t, true)));
-    let own = all.iter().any(|(id, _, own)| *own && *id == current);
-    let chip = |(id, t, _): &(String, Custom, bool)| {
-        let (ctx, on, id) = (ctx.clone(), *id == current, id.clone());
-        Focusable {
-            radius: 10.,
-            ..Focusable::new(
-                rect()
-                    .horizontal()
-                    .cross_align(Alignment::Center)
-                    .spacing(8.)
-                    .padding(Gaps::new(8., 14., 8., 10.))
-                    .corner_radius(10.)
-                    .background(t.bg)
-                    .border(Border::new().fill(if on { (255, 255, 255, 1.) } else { (255, 255, 255, 0.18) }).width(if on { 2. } else { 1. }))
-                    .child(dot(t.accent, 16.))
-                    .child(label().text(t.name.clone()).font_size(14.).max_lines(1).maybe(on, |el| el.font_weight(FontWeight::BOLD))),
-                move |()| ctx.set_theme(&id),
-            )
-        }
-        .into_element()
-    };
-    let per_row = if theme::phone() { 2 } else { 4 };
-    let edit = |id: String| EventHandler::new(move |()| drop(RouterContext::get().push(Route::ThemeEditor { id: id.clone() })));
-    rect()
-        .width(Size::fill())
-        .max_width(Size::px(720.))
-        .padding(Gaps::new_all(18.))
-        .spacing(12.)
-        .corner_radius(theme().radius)
-        .background(theme().surface)
-        .child(label().text("Theme").font_size(16.).font_weight(FontWeight::BOLD))
-        .child(label().text("Colours and layout. Pick one, or make your own from the one in use.").font_size(13.).color(theme().muted))
-        .children(all.chunks(per_row).map(|row| rect().horizontal().spacing(8.).children(row.iter().map(chip)).into_element()))
-        .child(
-            rect()
+/// Settings' Themes tab: every theme as a card with a preview in its own colours and layout.
+/// Built-in ones first, then the viewer's own, which can be edited, duplicated and deleted.
+#[derive(PartialEq)]
+pub struct Gallery;
+
+impl Component for Gallery {
+    fn render(&self) -> impl IntoElement {
+        let ctx = use_consume::<Ctx>();
+        let mut rev = use_state(|| 0u32);
+        // The own theme whose Delete was pressed once.
+        let mut sure = use_state(|| None::<String>);
+        let _ = rev.read();
+        let (current, _) = ctx.theme.read().clone();
+        let phone = theme::phone();
+        let edit = |id: String| EventHandler::new(move |()| drop(RouterContext::get().push(Route::ThemeEditor { id: id.clone() })));
+        let small = |text: &'static str, fg: Color, on_press: EventHandler<()>| Focusable {
+            radius: 6.,
+            ..Focusable::new(rect().padding(Gaps::new(6., 12., 6., 12.)).corner_radius(6.).background(theme().raised).child(label().text(text).font_size(13.).font_weight(FontWeight::BOLD).color(fg)), on_press)
+        };
+        let card = |id: &str, t: &Custom, own: bool| {
+            let on = id == current;
+            let (use_ctx, copy_ctx, del_ctx) = (ctx.clone(), ctx.clone(), ctx.clone());
+            let (use_id, del_id, copy) = (id.to_owned(), id.to_owned(), t.clone());
+            let asked = sure.read().as_deref() == Some(id);
+            let actions = rect()
                 .horizontal()
-                .spacing(8.)
-                .child(Focusable::new(button("New theme", theme().primary.0, theme().primary.1), edit("new".into())))
-                .maybe(own, |el| el.child(Focusable::new(button("Edit", theme().secondary, (255, 255, 255)), edit(current.clone())))),
-        )
+                .spacing(6.)
+                .child(if on {
+                    rect().padding(Gaps::new(6., 12., 6., 12.)).corner_radius(6.).background((255, 255, 255)).child(label().text("In use").font_size(13.).font_weight(FontWeight::BOLD).color((0, 0, 0))).into_element()
+                } else {
+                    small("Use", Color::WHITE, EventHandler::new(move |()| use_ctx.set_theme(&use_id))).into_element()
+                })
+                .maybe(own, |el| el.child(small("Edit", Color::WHITE, edit(id.to_owned()))))
+                // A copy to change: the way to start from a built-in theme.
+                .child(small("Duplicate", Color::WHITE, EventHandler::new(move |()| {
+                    let id = format!("c{}", crate::library::now());
+                    let name: String = format!("{} copy", copy.name).chars().take(30).collect();
+                    copy_ctx.save_theme(&id, Some(&Custom { name, ..copy.clone() }));
+                    drop(RouterContext::get().push(Route::ThemeEditor { id }));
+                })))
+                .maybe(own, |el| el.child(small(if asked { "Really delete" } else { "Delete" }, theme::ERROR.into(), EventHandler::new(move |()| {
+                    if !asked {
+                        return sure.set(Some(del_id.clone()));
+                    }
+                    del_ctx.save_theme(&del_id, None);
+                    sure.set(None);
+                    rev.with_mut(|mut r| *r += 1);
+                }))));
+            rect()
+                .width(if phone { Size::fill() } else { Size::px(300.) })
+                .padding(Gaps::new_all(12.))
+                .spacing(10.)
+                .corner_radius(theme().radius.max(8.))
+                .background(theme().surface)
+                .border(Border::new().fill(if on { (255, 255, 255, 1.) } else { (255, 255, 255, 0.) }).width(2.))
+                .child(preview(t))
+                .child(label().text(t.name.clone()).font_size(16.).font_weight(FontWeight::BOLD).max_lines(1))
+                .child(actions)
+                .into_element()
+        };
+        let grid = |themes: Vec<Element>| rect().width(Size::fill()).spacing(12.).children(themes.chunks(if phone { 1 } else { 3 }).map(|row| rect().horizontal().spacing(12.).children(row.to_vec()).into_element()));
+        let heading = |text: &'static str| label().text(text).font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.));
+        let own = ctx.custom_themes();
+        rect()
+            .width(Size::fill())
+            .spacing(12.)
+            .child(heading("BUILT IN"))
+            .child(grid(theme::built_in().iter().map(|(id, t)| card(id, t, false)).collect()))
+            .child(heading("YOUR THEMES"))
+            .maybe(own.is_empty(), |el| el.child(label().text("None yet. Make one from the theme in use, or duplicate a built-in one.").font_size(13.).color(theme().muted)))
+            .child(grid(own.iter().map(|(id, t)| card(id, t, true)).collect()))
+            .child(rect().child(Focusable::new(button("New theme", theme().primary.0, theme().primary.1), edit("new".into()))))
+    }
 }
 
 /// A small screen in the draft's colours: nav, a title with its buttons, posters and a card.
@@ -133,7 +160,9 @@ fn preview(t: &Custom) -> Rect {
                 .child(rect().padding(Gaps::new(4., 10., 4., 10.)).corner_radius(12.).background(p.raised).child(label().text("Chip").font_size(11.))),
         );
     let screen = rect().width(Size::fill()).corner_radius(12.).overflow(Overflow::Clip).background(p.bg).color(Color::WHITE).border(Border::new().fill((255, 255, 255, 0.2)).width(1.)).content(Content::Flex);
-    if p.sidebar { screen.horizontal().height(Size::px(262.)).child(nav).child(body) } else { screen.child(nav).child(body) }
+    // The same height in both layouts, so a row of them lines up.
+    let screen = screen.height(Size::px(316.));
+    if p.sidebar { screen.horizontal().child(nav).child(body) } else { screen.child(nav).child(body) }
 }
 
 /// A slider under a strip showing what it runs through.
@@ -171,7 +200,7 @@ impl Component for ThemeEditor {
             if new {
                 Some(Custom { name: "My theme".into(), ..ctx.theme.peek().1.clone() })
             } else {
-                ctx.store.get::<Option<Custom>>(&ctx.profile, "themes", &self.id).ok().flatten().flatten()
+                ctx.store.get::<Option<Custom>>(&ctx.profile(), "themes", &self.id).ok().flatten().flatten()
             }
         });
         let Some(start) = start else {

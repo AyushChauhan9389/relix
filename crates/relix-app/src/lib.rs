@@ -27,6 +27,7 @@ mod library;
 mod motion;
 mod mpv;
 mod my_list;
+mod profiles;
 mod themes;
 mod net;
 mod player;
@@ -503,8 +504,16 @@ fn data_dir() -> std::path::PathBuf {
 pub struct Ctx {
     pub http: net::Client,
     pub store: Rc<Store>,
-    /// Id of the profile every record belongs to (one implicit profile for now).
-    pub profile: String,
+    /// The profile in use: its records are the viewer's own (My List, progress, settings). Read it
+    /// with [`Ctx::profile`]; [`Ctx::enter_profile`] changes it.
+    pub profile: State<String>,
+    /// The main profile: the account's records live under it (addons, the profile list).
+    pub main: String,
+    /// The profile in use: its name, colour, PIN and what it may do.
+    pub me: State<profiles::Info>,
+    /// "Who's watching?" is up: at startup with several profiles, from Switch profile, or after
+    /// a PIN profile sat idle.
+    pub locked: State<bool>,
     /// The user's own installed addons, in order.
     pub addons: State<Vec<Addon>>,
     /// Addons the sync server's admin publishes to signed-in accounts (cached locally).
@@ -560,10 +569,74 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// The id of the profile in use.
+    pub fn profile(&self) -> String {
+        self.profile.peek().clone()
+    }
+
+    pub fn is_main(&self) -> bool {
+        *self.profile.peek() == self.main
+    }
+
+    /// Whether the profile in use may install, remove and reorder addons (the main one always may).
+    pub fn can_addons(&self) -> bool {
+        self.is_main() || self.me.peek().manage_addons
+    }
+
+    /// Shows "Who's watching?" (Switch profile).
+    pub fn lock(&self) {
+        let mut locked = self.locked;
+        locked.set(true);
+    }
+
+    /// Makes `id` the profile in use and leaves "Who's watching?": its theme, Home rows and
+    /// everything pages read are its own from here on.
+    pub fn enter_profile(&self, id: &str) {
+        let Some(info) = profiles::get(&self.store, &self.main, id) else { return };
+        let (mut profile, mut me, mut locked) = (self.profile, self.me, self.locked);
+        let changed = self.profile() != id;
+        me.set(info);
+        if changed {
+            profile.set(id.to_owned());
+            if let Err(e) = self.store.set_meta("active_profile", Some(id)) {
+                crate::log!("saving the profile in use: {e}");
+            }
+            self.show_theme();
+            let (mut rows, mut loading, mut new) = (self.rows, self.rows_loading, self.new_episodes);
+            rows.set(vec![]);
+            loading.set(true);
+            new.set(Default::default());
+            spawn(load_rows(self.clone()));
+            spawn(library::find_new_episodes(self.clone()));
+            let _ = RouterContext::get().push(Route::Home);
+        }
+        locked.set(false);
+    }
+
+    /// The profile list changed (edited here, or on another device): follow what it says about
+    /// the profile in use, and leave a profile that was deleted.
+    pub fn profiles_changed(&self) {
+        let mut me = self.me;
+        match profiles::get(&self.store, &self.main, &self.profile()) {
+            Some(info) => {
+                // A PIN it didn't have (set here just now, or on another device) is asked for at once.
+                let new_pin = info.pin.is_some() && info.pin != me.peek().pin;
+                me.set_if_modified(info.clone());
+                if new_pin && profiles::needs_pin(&self.store, &self.main, &self.profile(), &info) {
+                    self.lock();
+                }
+            }
+            None => {
+                self.enter_profile(&self.main.clone());
+                self.lock();
+            }
+        }
+    }
+
     /// Re-reads Continue Watching and Downloads into Home, leaving catalog rows as they are.
     pub fn refresh_local_rows(&self) {
         let mut rows = self.rows;
-        let mut next = library::local_rows(&self.store, &self.profile);
+        let mut next = library::local_rows(&self.store, &self.profile());
         next.extend(rows.peek().iter().filter(|r| !r.id.starts_with("local/")).cloned());
         rows.set(next);
     }
@@ -575,7 +648,10 @@ impl Ctx {
 
     /// Turns the server's admin addons on or off for this user, and syncs the choice.
     pub fn set_admin_enabled(&self, on: bool) {
-        if let Err(e) = self.store.put(&self.profile, "settings", "admin_addons_enabled", &on) {
+        if !self.can_addons() {
+            return;
+        }
+        if let Err(e) = self.store.put(&self.main, "settings", "admin_addons_enabled", &on) {
             crate::log!("saving setting: {e}");
         }
         let mut enabled = self.admin_enabled;
@@ -586,14 +662,14 @@ impl Ctx {
 
     /// The viewer's own themes by id, oldest first (deleting one writes `null`, so it can sync).
     pub fn custom_themes(&self) -> Vec<(String, theme::Custom)> {
-        self.store.list::<Option<theme::Custom>>(&self.profile, "themes").unwrap_or_default().into_iter().filter_map(|(id, t)| Some((id, t?))).collect()
+        self.store.list::<Option<theme::Custom>>(&self.profile(), "themes").unwrap_or_default().into_iter().filter_map(|(id, t)| Some((id, t?))).collect()
     }
 
     /// Switches to a theme (a built-in's id, or one of the viewer's own) and syncs the choice.
     pub fn set_theme(&self, id: &str) {
-        let (id, t) = theme::resolve(id, *self.look.peek(), |id| self.store.get::<Option<theme::Custom>>(&self.profile, "themes", id).ok().flatten().flatten());
+        let (id, t) = theme::resolve(id, *self.look.peek(), |id| self.store.get::<Option<theme::Custom>>(&self.profile(), "themes", id).ok().flatten().flatten());
         // "look" too: versions before themes read only it, and get the theme's layout.
-        if let Err(e) = self.store.put(&self.profile, "settings", "theme", &id).and_then(|()| self.store.put(&self.profile, "settings", "look", &t.layout)) {
+        if let Err(e) = self.store.put(&self.profile(), "settings", "theme", &id).and_then(|()| self.store.put(&self.profile(), "settings", "look", &t.layout)) {
             crate::log!("saving setting: {e}");
         }
         self.show_theme();
@@ -602,7 +678,7 @@ impl Ctx {
 
     /// Saves one of the viewer's own themes (`None` deletes it) and syncs it; the app follows if it's the one in use.
     pub fn save_theme(&self, id: &str, t: Option<&theme::Custom>) {
-        if let Err(e) = self.store.put(&self.profile, "themes", id, &t) {
+        if let Err(e) = self.store.put(&self.profile(), "themes", id, &t) {
             crate::log!("saving theme: {e}");
         }
         if self.theme.peek().0 == id {
@@ -617,7 +693,7 @@ impl Ctx {
 
     /// Applies the saved theme (after a change here, or one synced from another device).
     pub fn show_theme(&self) {
-        let (id, t) = saved_theme(&self.store, &self.profile);
+        let (id, t) = saved_theme(&self.store, &self.profile());
         let (mut look, mut current, mut widgets) = (self.look, self.theme, self.widgets);
         if *current.peek() != (id.clone(), t.clone()) {
             let p = theme::palette_for(&id, &t);
@@ -724,17 +800,17 @@ impl Ctx {
     /// Asks the sync loop to run soon (no-op when signed out).
     /// The animated titles this profile turned off (Settings > Features).
     pub fn tmdb_hide(&self) -> tmdb::Hide {
-        let on = |key| self.store.get::<bool>(&self.profile, "settings", key).ok().flatten().unwrap_or(false);
+        let on = |key| self.store.get::<bool>(&self.profile(), "settings", key).ok().flatten().unwrap_or(false);
         tmdb::Hide { animation: on("hide_animation"), anime: on("hide_anime") }
     }
 
     /// The viewer's playback preferences (a synced setting).
     pub fn player_prefs(&self) -> player::Prefs {
-        self.store.get(&self.profile, "settings", "player").ok().flatten().unwrap_or_default()
+        self.store.get(&self.profile(), "settings", "player").ok().flatten().unwrap_or_default()
     }
 
     pub fn save_player_prefs(&self, prefs: &player::Prefs) {
-        match self.store.put(&self.profile, "settings", "player", prefs) {
+        match self.store.put(&self.profile(), "settings", "player", prefs) {
             Ok(()) => self.sync_soon(),
             Err(e) => crate::log!("saving player settings: {e}"),
         }
@@ -745,10 +821,17 @@ impl Ctx {
         social::wake();
     }
 
-    /// Persists the addon list and rebuilds Home's rows from it.
+    /// Persists the account's addon list and rebuilds Home's rows from it. Nothing happens for a
+    /// profile that may not manage addons (the Addons page shows it no controls either).
     pub fn save_addons(&self, addons: Vec<Addon>) {
+        if self.can_addons() {
+            self.write_addons(addons);
+        }
+    }
+
+    fn write_addons(&self, addons: Vec<Addon>) {
         let mut this = self.clone();
-        if let Err(e) = self.store.put(&self.profile, "addons", "list", &addons) {
+        if let Err(e) = self.store.put(&self.main, "addons", "list", &addons) {
             crate::log!("saving addons: {e}");
         }
         self.sync_soon();
@@ -798,10 +881,12 @@ pub async fn get<T: serde::de::DeserializeOwned>(http: net::Client, url: String)
 
 fn app() -> impl IntoElement {
     let store = use_hook(|| Rc::new(Store::open(&data_dir().join("relix.db")).expect("open database")));
-    let profile = use_hook(|| {
+    let main = use_hook(|| {
         let first = store.profiles().ok().and_then(|p| p.into_iter().next());
         first.unwrap_or_else(|| store.create_profile("Me").expect("create profile")).id
     });
+    // The profile this device last used, and whether "Who's watching?" comes first.
+    let (profile, me, locked) = use_hook(|| profiles::start(&store, &main));
     let saved = use_hook(|| {
         let saved = saved_theme(&store, &profile);
         theme::set_palette(theme::palette_for(&saved.0, &saved.1));
@@ -810,7 +895,7 @@ fn app() -> impl IntoElement {
     let widgets = use_init_theme(|| theme::widgets(&theme::theme()));
     let look = use_state(|| saved.1.layout);
     let current_theme = use_state(|| saved.clone());
-    let saved = store.get::<Vec<Addon>>(&profile, "addons", "list").ok().flatten();
+    let saved = store.get::<Vec<Addon>>(&main, "addons", "list").ok().flatten();
     let addons = use_state(|| saved.clone().unwrap_or_default());
     let rows = use_state(Vec::<Row>::new);
     let new_episodes = use_state(std::collections::HashSet::new);
@@ -831,7 +916,8 @@ fn app() -> impl IntoElement {
         cached.and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default()
     });
     let admin_enabled =
-        use_state(|| store.get::<bool>(&profile, "settings", "admin_addons_enabled").ok().flatten().unwrap_or(true));
+        use_state(|| store.get::<bool>(&main, "settings", "admin_addons_enabled").ok().flatten().unwrap_or(true));
+    let (profile, me, locked) = (use_state(|| profile.clone()), use_state(|| me.clone()), use_state(|| locked));
     let social = social::Social::new();
     let ctx = use_provide_context(|| Ctx {
         // No overall timeout: the sync event stream and update downloads run long. The read timeout
@@ -839,6 +925,9 @@ fn app() -> impl IntoElement {
         http: http_client(),
         store: store.clone(),
         profile,
+        main,
+        me,
+        locked,
         addons,
         admin_addons,
         admin_enabled,
@@ -908,7 +997,8 @@ async fn install_defaults(ctx: &Ctx) {
             Err(e) => crate::log!("manifest {url}: {e}"),
         }
     }
-    ctx.save_addons(addons);
+    // Whoever's profile is up: a new install needs its addons.
+    ctx.write_addons(addons);
 }
 
 /// `a` and `b` as one list, an item of each in turn; what's left of the longer one follows.
@@ -938,12 +1028,12 @@ pub async fn load_rows(mut ctx: Ctx) {
     let current = || LATEST.load(std::sync::atomic::Ordering::Relaxed) == run;
     ctx.rows_loading.set(true);
     let addons = ctx.all_addons();
-    let mut rows = library::local_rows(&ctx.store, &ctx.profile);
+    let mut rows = library::local_rows(&ctx.store, &ctx.profile());
     let mut set = JoinSet::new();
     // Recommendations from what this profile watched, then TMDB's trending titles, then every
     // addon's home catalogs. Titles already watched or saved are left out of recommendations.
     if tmdb::enabled() {
-        let taste = library::taste(&ctx.store, &ctx.profile);
+        let taste = library::taste(&ctx.store, &ctx.profile());
         let (seen, hidden) = (std::sync::Arc::new(taste.seen), std::sync::Arc::new(taste.hidden));
         let keep = |out: &std::collections::HashSet<String>, metas: Vec<MetaPreview>| metas.into_iter().filter(|m| !out.contains(&m.id)).collect::<Vec<_>>();
         let hide = ctx.tmdb_hide();
@@ -1122,6 +1212,18 @@ fn handle_key(ctx: &Ctx, registry: &Registry, mut nav_sheet: State<bool>, key: &
         ctx.toggle_fullscreen();
         return;
     }
+    profiles::touch(&ctx.profile());
+    // "Who's watching?": arrows move between its buttons; there is no page to go back to.
+    if *ctx.locked.peek() {
+        match *key {
+            Key::Named(NamedKey::ArrowUp) => drop(registry.navigate(Dir::Up, false)),
+            Key::Named(NamedKey::ArrowDown) => drop(registry.navigate(Dir::Down, false)),
+            Key::Named(NamedKey::ArrowLeft) => drop(registry.navigate(Dir::Left, false)),
+            Key::Named(NamedKey::ArrowRight) => drop(registry.navigate(Dir::Right, false)),
+            _ => {}
+        }
+        return;
+    }
     // Back (or Esc) closes the phone's side menu before anything else.
     if *key == Key::Named(NamedKey::Escape) && *nav_sheet.peek() {
         nav_sheet.set(false);
@@ -1180,7 +1282,25 @@ impl Component for Shell {
         // The phone's side menu (home::NavSheet), opened from its top bar.
         let nav_sheet = use_state(|| false);
         let update = ctx.update.read().clone();
-        let look = format!("{:?}", ctx.theme.read());
+        let look = format!("{}-{:?}", ctx.profile.read(), ctx.theme.read());
+        let locked = *ctx.locked.read();
+        // A PIN profile left alone past "Ask for PIN again" goes back to "Who's watching?".
+        use_hook({
+            let ctx = ctx.clone();
+            move || {
+                spawn(async move {
+                    loop {
+                        crate::net::sleep(std::time::Duration::from_secs(20)).await;
+                        if ctx.player.peek().is_some() {
+                            // Watching counts as using it.
+                            profiles::touch(&ctx.profile());
+                        } else if !*ctx.locked.peek() && profiles::idle_out(&ctx.store, &ctx.profile(), &ctx.me.peek()) {
+                            ctx.lock();
+                        }
+                    }
+                });
+            }
+        });
         // Phones have bottom tabs in both looks.
         let sidebar = theme::theme().sidebar && !phone;
         let route = RouterContext::get().current::<Route>().to_string();
@@ -1320,17 +1440,21 @@ impl Component for Shell {
                 let registry = registry.clone();
                 move |e: Event<KeyboardEventData>| handle_key(&keys, &registry, nav_sheet, &e.key)
             })
+            .on_global_pointer_up({
+                let ctx = ctx.clone();
+                move |_| profiles::touch(&ctx.profile())
+            })
             .background(theme::theme().bg)
             .color(Color::WHITE)
-            .child(body)
-            .maybe(!playing && !phone, |el| {
+            .child(if locked { rect().expanded().padding(safe).child(profiles::Gate) } else { body })
+            .maybe(!locked && !playing && !phone, |el| {
                 el.child(if sidebar { home::sidebar(active) } else { home::nav(active, &ctx, size.width < 1000.) }.layer(Layer::OverlayLevel(2)))
             })
             // The Netflix look has it in its top bar (home::nav).
-            .maybe(phone && !playing && *nav_sheet.read(), |el| {
+            .maybe(!locked && phone && !playing && *nav_sheet.read(), |el| {
                 el.child(home::NavSheet { open: nav_sheet, active, top: safe.top(), left: safe.left() })
             })
-            .maybe(!playing && !phone && sidebar, |el| {
+            .maybe(!locked && !playing && !phone && sidebar, |el| {
                 el.child(home::ProfileButton { active: matches!(active, Some(home::NavLink::Account | home::NavLink::Settings)), rail: true })
             })
             .maybe_child(
@@ -1340,11 +1464,11 @@ impl Component for Shell {
             )
             .maybe_child(
                 together::invite_toast(&ctx)
-                    .filter(|_| !playing)
+                    .filter(|_| !playing && !locked)
                     .map(|t| t.layer(Layer::OverlayLevel(2))),
             )
             .maybe_child(
-                (!playing && ctx.social.party.read().is_none() && drive::enabled())
+                (!playing && !locked && ctx.social.party.read().is_none() && drive::enabled())
                     .then(|| ctx.social.hosted_drive_file.read().clone())
                     .flatten()
                     .map(|(id, title)| {

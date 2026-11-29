@@ -10,7 +10,7 @@ use relix_proto::sync::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::store::Store;
+use crate::store::{Changed, Store};
 use crate::{Ctx, load_rows};
 
 /// The sync server, fixed when building: `RELIX_SERVER=https://api.example.com cargo build --release`.
@@ -147,6 +147,16 @@ pub async fn delete_account(ctx: &Ctx, password: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `password` is the account's (resetting a forgotten profile PIN).
+pub async fn password_ok(ctx: &Ctx, password: &str) -> Result<(), String> {
+    let acc = account(&ctx.store).ok_or("Not signed in")?;
+    let req = Login { email: acc.email, password: password.into() };
+    let session: Session = call(&ctx.http, server_url("/login"), None, Some(&req)).await?;
+    // That signed in a session nobody needs.
+    let _ = send(&ctx.http, "POST", server_url("/logout"), Some(&session.token), None::<&()>).await;
+    Ok(())
+}
+
 /// Forgets the account on this device; local data stays.
 fn forget_account(ctx: &Ctx) {
     for key in ["account", "last_seq", "first_sync", "admin_addons"] {
@@ -175,10 +185,20 @@ async fn sync_now(ctx: &Ctx, acc: &Account) -> Result<(), String> {
     let pulled: PullResponse =
         call::<(), _>(&ctx.http, server_url(&format!("/sync/pull?since={since}")), Some(&acc.token), None).await?;
     still_signed_in()?;
-    let changed = ctx.store.apply_pulled(&ctx.profile, &pulled.records, first).map_err(|e| e.to_string())?;
-    if changed.iter().any(|k| k == "settings") {
+    let Changed { mine: changed, account } = ctx.store.apply_pulled(&ctx.main, &ctx.profile(), &pulled.records, first).map_err(|e| e.to_string())?;
+    let settings_changed = account.iter().any(|k| k == "settings");
+    if settings_changed {
         let mut enabled = ctx.admin_enabled;
-        enabled.set(ctx.store.get(&ctx.profile, "settings", "admin_addons_enabled").ok().flatten().unwrap_or(true));
+        enabled.set_if_modified(ctx.store.get(&ctx.main, "settings", "admin_addons_enabled").ok().flatten().unwrap_or(true));
+    }
+    if account.iter().any(|k| k == "profiles") {
+        // Profiles deleted on another device take their records with them here too.
+        for (id, gone) in ctx.store.list::<Option<crate::profiles::Info>>(&ctx.main, "profiles").unwrap_or_default() {
+            if gone.is_none() && id != "main" {
+                ctx.store.forget_profile(&id).map_err(|e| e.to_string())?;
+            }
+        }
+        ctx.profiles_changed();
     }
     // The theme was switched on another device, or the one in use was edited there.
     if changed.iter().any(|k| k == "settings" || k == "themes") {
@@ -195,19 +215,20 @@ async fn sync_now(ctx: &Ctx, acc: &Account) -> Result<(), String> {
     if first {
         ctx.store.set_meta("first_sync", None).map_err(|e| e.to_string())?;
     }
-    if changed.iter().any(|k| k == "addons") {
+    if account.iter().any(|k| k == "addons") {
         let mut addons = ctx.addons;
-        addons.set(ctx.store.get(&ctx.profile, "addons", "list").ok().flatten().unwrap_or_default());
+        addons.set(ctx.store.get(&ctx.main, "addons", "list").ok().flatten().unwrap_or_default());
         spawn(load_rows(ctx.clone()));
-    } else if admin_changed || changed.iter().any(|k| k == "settings" || k == "not_interested") {
+    } else if admin_changed || settings_changed || changed.iter().any(|k| k == "settings" || k == "not_interested") {
         spawn(load_rows(ctx.clone()));
     } else if changed.iter().any(|k| ["progress", "library", "watched"].contains(&k.as_str())) {
         ctx.refresh_local_rows();
     }
 
-    let sent: Vec<_> = ctx.store.dirty().map_err(|e| e.to_string())?.into_iter().filter(|r| r.profile == ctx.profile).collect();
+    // Every profile's changes go up: the main one's as they are, the others' behind their ids.
+    let sent = ctx.store.dirty().map_err(|e| e.to_string())?;
     if !sent.is_empty() {
-        let records = sent.iter().map(|r| PushRecord { kind: r.kind.clone(), key: r.key.clone(), value: r.value.clone() }).collect();
+        let records = sent.iter().map(|r| PushRecord { kind: crate::store::server_kind(&ctx.main, r), key: r.key.clone(), value: r.value.clone() }).collect();
         let res: PushResponse = call(&ctx.http, server_url("/sync/push"), Some(&acc.token), Some(&Push { records })).await?;
         still_signed_in()?;
         ctx.store.mark_pushed(&sent, &res.seqs).map_err(|e| e.to_string())?;

@@ -24,7 +24,7 @@ Workspace crates: `relix-app` (Freya client), `relix-server` (sync/account), `re
 - **Addon install:** paste a manifest URL, or open a `stremio://` deep link (registered as a URL handler on all three OSes). "Configure" opens the addon's `/configure` page in the system browser.
 - **Stremio import/export:** connect a Stremio account on the Addons screen (password sent only to Stremio; its session key is kept on the device). Import merges Stremio's addons into Relix (same addon takes Stremio's config, nothing removed, Stremio's Local Files addon skipped). Export merges the user's own addons into Stremio with their original manifests, leaving Stremio's protected built-ins and Stremio-only addons alone.
 - **Torrents:** not supported ([ADR 0008](docs/adr/0008-no-built-in-torrent-playback.md)). Torrent streams are hidden; debrid-configured addons provide URL streams instead.
-- **Profiles:** deferred (removed 2026-10-29). The app runs as one implicit profile; records still carry a profile id so profiles (and kids mode) can return without a migration.
+- **Profiles:** see "Profiles and themes" below (ADR 0011). Kids mode is still deferred.
 - **Navigation:** spatial focus from phase 1. Arrow keys, Enter and Esc work on every screen.
 - **Look:** dark, Netflix-like. All colours, spacing and type live in one theme module so a designed theme can drop in later.
 - **Looks:** Settings → Appearance switches between Netflix (top bar, hero, red) and Stremio (black, icon sidebar, search bar on every page, titled posters; purple only on Play and progress). The choice is a synced setting; every colour comes from `theme.rs`.
@@ -94,3 +94,17 @@ Built and released in one go, after testing on a real machine. ADR 0010.
 - **Chat:** a side panel in the player. Messages live in server memory only, while the party lasts.
 - **After a party:** the host can delete the Drive file by hand. It goes to Drive's trash. This needs Relix connected to the host's Google Drive (OAuth, full Drive scope, Google Cloud project in testing mode).
 - **Transport:** one WebSocket per signed-in app (presence, parties, chat). Party state is held in the server's memory, so a server restart ends running parties.
+
+## Profiles and themes, decided 2026-11-29
+
+ADR 0011. Built and released as nightlies, tested on real devices by the user.
+
+- **Profiles:** a main profile and up to four more, each with a name and a colour.
+  - **Separate per profile:** My List, Continue Watching and progress, watched marks, Not interested, For You, settings, theme and own themes.
+  - **Shared by the account:** addons, sign-in, username, friends, Watch Together, this device's downloads.
+  - **Who's watching?** shows at startup when there is more than one profile or the only one has a PIN, and from Switch profile (profile menu, phone side menu, Account page).
+  - **Main profile only:** adding, editing and deleting profiles (Settings, Profiles tab); signing in and out; deleting the account.
+  - **PIN:** optional, 4 digits, per profile; needs a signed-in account. Asked when the profile is chosen, and again after the time set in "Ask for PIN again" (every time, 15 minutes away, 1 hour away, never on this device). Forgotten: reset with the account's password.
+  - **Can manage addons:** per profile, on by default. Off: the Addons page shows what's installed, without controls, and the admin addons switch is hidden.
+  - **Sync:** profiles and their data sync with the account; the server is unchanged (other profiles' records use a prefixed kind).
+- **Themes:** an Appearance tab in Settings. Each theme is a card with a preview in its colours and layout: built-in ones, then the viewer's own with Edit, Duplicate and Delete. The theme in use and own themes are per profile.
