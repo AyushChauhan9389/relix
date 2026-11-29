@@ -95,18 +95,11 @@ pub fn preview(m: &Meta) -> MetaPreview {
     }
 }
 
-/// Home's Continue Watching and My List rows, straight from the local store.
+/// Home's Continue Watching and Downloads rows, straight from the local store (My List has its own page).
 pub fn local_rows(store: &Store, profile: &str) -> Vec<Row> {
     let states: Vec<WatchState> =
         store.list::<WatchState>(profile, "progress").unwrap_or_default().into_iter().map(|(_, s)| s).collect();
     let watching = continue_watching(states);
-    // Removing from My List writes `null`, so the removal can sync.
-    let list: Vec<MetaPreview> = store
-        .list::<Option<MetaPreview>>(profile, "library")
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(_, m)| m)
-        .collect();
 
     let mut rows = vec![];
     if !watching.is_empty() {
@@ -129,16 +122,13 @@ pub fn local_rows(store: &Store, profile: &str) -> Vec<Row> {
     if !downloaded.is_empty() {
         rows.push(Row { id: "local/downloads".into(), title: "Downloads".into(), metas: downloaded, progress: vec![], loading: false, next: None });
     }
-    if !list.is_empty() {
-        rows.push(Row { id: "local/my-list".into(), title: "My List".into(), metas: list, progress: vec![], loading: false, next: None });
-    }
     rows
 }
 
 /// What recommendations start from (see [`taste`]).
 pub struct Taste {
     /// Titles the viewer got into (finished, or a quarter in), most recent first, then My List;
-    /// with their names for "Because you watched".
+    /// with their names.
     pub seeds: Vec<(crate::tmdb::Seed, String)>,
     /// "Not interested" titles: they count against titles like them.
     pub avoid: Vec<crate::tmdb::Seed>,

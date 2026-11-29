@@ -258,7 +258,7 @@ async fn lists_for(http: &crate::net::Client, seed: &Seed, hide: Hide) -> Vec<(i
     [(2, recs), (1, similar)].into_iter().filter_map(|(w, page)| page.ok().map(|p| (w * seed.weight, wanted(p.results)))).collect()
 }
 
-/// "More like this" and "Because you watched X": titles like one title, ranked.
+/// "More like this": titles like one title, ranked.
 pub async fn more_like(http: &crate::net::Client, seed: &Seed, hide: Hide) -> Result<Vec<MetaPreview>, String> {
     let lists = lists_for(http, seed, hide).await;
     if lists.is_empty() {

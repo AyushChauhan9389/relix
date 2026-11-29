@@ -195,7 +195,6 @@ pub fn nav(active: Option<NavLink>, ctx: &Ctx, compact: bool) -> Rect {
         .child(link(NavLink::Home, "Home", Route::Home))
         .child(link(NavLink::Series, "Series", Route::Browse { kind: "series".into() }))
         .child(link(NavLink::Movies, "Movies", Route::Browse { kind: "movie".into() }))
-        .child(link(NavLink::MyList, "My List", Route::MyList))
         .child(link(NavLink::Friends, "Friends", Route::Friends))
         .child(rect().width(Size::flex(1.)))
         .child(
@@ -203,6 +202,7 @@ pub fn nav(active: Option<NavLink>, ctx: &Ctx, compact: bool) -> Rect {
                 .horizontal()
                 .cross_align(Alignment::Center)
                 .spacing(if compact { 12. } else { 24. })
+                .child(link(NavLink::MyList, "My List", Route::MyList))
                 .child(link(NavLink::Addons, "Addons", Route::Addons))
                 .child(link(NavLink::Search, "Search", Route::Search))
                 .maybe(crate::downloads::supported(), |el| el.child(DownloadsButton { size: 38. }))
@@ -1026,28 +1026,102 @@ impl Component for ProfileButton {
     }
 }
 
-/// The phone layout's top bar: logo, Series and Movies, and Account.
-pub fn phone_top_bar(active: Option<NavLink>) -> Rect {
-    let link = move |which: NavLink, text: &'static str, to: Route| NavItem { text, to, active: active == Some(which) };
+const ICON_MENU: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>"#;
+
+/// The phone layout's top bar: the menu button (opens [`NavSheet`]), the logo, and Account.
+pub fn phone_top_bar(active: Option<NavLink>, mut menu: State<bool>) -> Rect {
     let account = if active == Some(NavLink::Account) { (255, 255, 255) } else { (220, 220, 220) };
+    let icon = |svg: &'static str, colour| rect().padding(Gaps::new_all(8.)).child(SvgViewer::new(svg.as_bytes()).width(Size::px(24.)).height(Size::px(24.)).stroke(colour));
     rect()
         .position(Position::new_absolute().top(0.).left(0.))
         .width(Size::percent(100.))
         .height(Size::px(PHONE_BAR_H))
-        .padding(Gaps::new(0., 10., 0., 14.))
+        .padding(Gaps::new(0., 10., 0., 6.))
         .horizontal()
         .content(Content::Flex)
         .cross_align(Alignment::Center)
-        .spacing(20.)
+        .spacing(8.)
         .background(theme().bg)
+        .child(Focusable::new(icon(ICON_MENU, (230, 230, 230)), move |()| menu.set(true)))
         .child(Link::new(Route::Home).child(logo(36.)))
-        .child(link(NavLink::Series, "Series", Route::Browse { kind: "series".into() }))
-        .child(link(NavLink::Movies, "Movies", Route::Browse { kind: "movie".into() }))
-        .child(link(NavLink::Friends, "Friends", Route::Friends))
         .child(rect().width(Size::flex(1.)))
-        .child(Link::new(Route::Account).child(
-            rect().padding(Gaps::new_all(8.)).child(SvgViewer::new(ICON_ACCOUNT.as_bytes()).width(Size::px(24.)).height(Size::px(24.)).stroke(account)),
-        ))
+        .child(Link::new(Route::Account).child(icon(ICON_ACCOUNT, account)))
+}
+
+pub const SHEET_W: f32 = 280.;
+
+/// The phone's side sheet: the pages that don't fit the bottom tabs, sliding in from the left
+/// over a dimmed screen; tapping outside or picking a page closes it.
+#[derive(PartialEq)]
+pub struct NavSheet {
+    pub open: State<bool>,
+    pub active: Option<NavLink>,
+    /// The status bar's height, kept clear above the first entry.
+    pub top: f32,
+}
+
+impl Component for NavSheet {
+    fn render(&self) -> impl IntoElement {
+        let mut open = self.open;
+        let t = use_animation(|conf| {
+            conf.on_creation(OnCreation::Run);
+            AnimNum::new(0., 1.).time(220).ease(Ease::Out).function(Function::Cubic)
+        });
+        let v = t.get().value();
+        let active = self.active;
+        let entry = move |which: Option<NavLink>, svg: &'static str, text: &'static str, to: Route| {
+            let on = which.is_some() && which == active;
+            let c: Color = if on { Color::WHITE } else { Color::from((200, 200, 200)) };
+            Focusable {
+                width: Some(Size::fill()),
+                ..Focusable::new(
+                    rect()
+                        .width(Size::fill())
+                        .horizontal()
+                        .cross_align(Alignment::Center)
+                        .spacing(16.)
+                        .padding(Gaps::new(14., 16., 14., 16.))
+                        .corner_radius(10.)
+                        .maybe(on, |el| el.background(theme().raised))
+                        .child(SvgViewer::new(svg.as_bytes()).width(Size::px(22.)).height(Size::px(22.)).stroke(c))
+                        .child(label().text(text).font_size(16.).color(c).maybe(on, |el| el.font_weight(FontWeight::BOLD))),
+                    move |()| {
+                        open.set(false);
+                        drop(RouterContext::get().push(to.clone()));
+                    },
+                )
+            }
+        };
+        let panel = rect()
+            .position(Position::new_absolute().top(0.).left(0.))
+            .width(Size::px(SHEET_W))
+            .height(Size::percent(100.))
+            .offset_x(-SHEET_W * (1. - v))
+            .padding(Gaps::new(self.top + 12., 12., 12., 12.))
+            .spacing(4.)
+            .background(theme().surface)
+            .border(Border::new().fill(theme().border).width(BorderWidth { top: 0., right: 1., bottom: 0., left: 0. }))
+            // Taps on the panel itself don't reach the dimmed backdrop's close.
+            .on_press(|e: Event<PressEventData>| e.stop_propagation())
+            .child(rect().padding(Gaps::new(0., 8., 16., 8.)).child(logo(40.)))
+            .child(entry(Some(NavLink::Home), ICON_HOME, "Home", Route::Home))
+            .child(entry(Some(NavLink::Series), ICON_SERIES, "Series", Route::Browse { kind: "series".into() }))
+            .child(entry(Some(NavLink::Movies), ICON_MOVIES, "Movies", Route::Browse { kind: "movie".into() }))
+            .child(entry(Some(NavLink::MyList), ICON_LIBRARY, "My List", Route::MyList))
+            .child(entry(Some(NavLink::Friends), ICON_FRIENDS, "Friends", Route::Friends))
+            .maybe(crate::downloads::supported(), |el| el.child(entry(None, crate::detail::ICON_DOWNLOAD, "Downloads", Route::Downloads)))
+            .child(rect().width(Size::fill()).height(Size::px(1.)).margin(Gaps::new(8., 0., 8., 0.)).background(theme().border))
+            .child(entry(Some(NavLink::Account), ICON_ACCOUNT, "Account", Route::Account))
+            .child(entry(Some(NavLink::Settings), ICON_SETTINGS, "Settings", Route::Settings));
+        rect()
+            .position(Position::new_absolute().top(0.).left(0.))
+            .width(Size::percent(100.))
+            .height(Size::percent(100.))
+            .layer(Layer::OverlayLevel(3))
+            .background((0, 0, 0, 0.55 * v))
+            .on_press(move |_| open.set(false))
+            .child(panel)
+    }
 }
 
 /// The phone layout's bottom tabs, in both looks.

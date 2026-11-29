@@ -556,7 +556,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// Re-reads Continue Watching and My List into Home, leaving catalog rows as they are.
+    /// Re-reads Continue Watching and Downloads into Home, leaving catalog rows as they are.
     pub fn refresh_local_rows(&self) {
         let mut rows = self.rows;
         let mut next = library::local_rows(&self.store, &self.profile);
@@ -930,12 +930,6 @@ pub async fn load_rows(mut ctx: Ctx) {
                 (id, found)
             });
         }
-        for (seed, name) in taste.seeds.into_iter().take(2) {
-            let id = format!("tmdb/because/{}", seed.imdb);
-            rows.push(Row { id: id.clone(), title: format!("Because you watched {name}"), metas: vec![], progress: vec![], loading: true, next: None });
-            let (http, seen) = (ctx.http.clone(), seen.clone());
-            set.spawn(async move { (id, tmdb::more_like(&http, &seed, hide).await.map(|m| keep(&seen, m))) });
-        }
         for (kind, title) in [("movie", "Trending Movies"), ("series", "Trending Series")] {
             let id = format!("tmdb/trending/{kind}");
             rows.push(Row { id: id.clone(), title: title.into(), metas: vec![], progress: vec![], loading: true, next: None });
@@ -1138,6 +1132,8 @@ impl Component for Shell {
         theme::set_phone(phone);
         let safe = *ctx.safe.read();
         let playing = ctx.player.read().is_some();
+        // The phone's side menu (home::NavSheet), opened from its top bar.
+        let nav_sheet = use_state(|| false);
         let update = ctx.update.read().clone();
         let look = *ctx.look.read();
         // Phones have bottom tabs in both looks.
@@ -1257,7 +1253,7 @@ impl Component for Shell {
                         .width(Size::fill())
                         .height(Size::flex(1.))
                         .child(page)
-                        .maybe(!playing, |el| el.child(home::phone_top_bar(active).layer(Layer::OverlayLevel(2)))),
+                        .maybe(!playing, |el| el.child(home::phone_top_bar(active, nav_sheet).layer(Layer::OverlayLevel(2)))),
                 )
                 .maybe(!playing, |el| el.child(home::tab_bar(active)))
         } else {
@@ -1286,6 +1282,9 @@ impl Component for Shell {
                 el.child(if sidebar { home::sidebar(active) } else { home::nav(active, &ctx, size.width < 1000.) }.layer(Layer::OverlayLevel(2)))
             })
             // The Netflix look has it in its top bar (home::nav).
+            .maybe(phone && !playing && *nav_sheet.read(), |el| {
+                el.child(home::NavSheet { open: nav_sheet, active, top: safe.top() })
+            })
             .maybe(!playing && !phone && sidebar, |el| {
                 el.child(home::ProfileButton { active: matches!(active, Some(home::NavLink::Account | home::NavLink::Settings)), rail: true })
             })
