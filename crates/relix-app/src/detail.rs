@@ -94,13 +94,15 @@ impl Component for Detail {
                 // Window-level tasks: a page remount (a synced theme change) mustn't cancel playback
                 // midway and leave the player screen up.
                 spawn_in_window(async move {
+                    // What's watched is saved to the profile that pressed Play.
+                    let me = ctx.profile();
                     let mut playing = ctx.player;
                     let mut session = ctx.play_session;
                     session.set(1);
                     // Requests from the player's controls that Relix handles (fullscreen, Esc).
                     let (to_app, mut from_player) = tokio::sync::mpsc::unbounded_channel();
                     spawn_in_window({
-                        let (ctx, title) = (ctx.clone(), preview(&m));
+                        let (ctx, title, me) = (ctx.clone(), preview(&m), me.clone());
                         async move {
                             let mut status = ctx.player_status;
                             // Saved every 5s while playing (sent to the server every 30s), so closing
@@ -113,7 +115,7 @@ impl Component for Detail {
                                     if let Some(vid) = video.peek().clone() {
                                         let mut state = record_playback(title.clone(), &vid, p, None, now());
                                         state.stream_url = watch.peek().as_ref().and_then(|w| w.stream_url.clone());
-                                        if let Err(e) = ctx.store.put(&ctx.profile(), "progress", &title.id, &state) {
+                                        if let Err(e) = ctx.store.put(&me, "progress", &title.id, &state) {
                                             crate::log!("saving progress: {e}");
                                         } else if synced_at.elapsed().as_secs() >= 30 {
                                             synced_at = std::time::Instant::now();
@@ -135,7 +137,7 @@ impl Component for Detail {
                         }
                         if let Some(addon) = ctx.all_addons().get(req.addon) {
                             let pref = PreferredStream { addon: addon.manifest.id.clone(), name: req.name.clone().unwrap_or_default() };
-                            if let Err(e) = ctx.store.put(&ctx.profile(), "settings", "preferred_stream", &pref) {
+                            if let Err(e) = ctx.store.put(&me, "settings", "preferred_stream", &pref) {
                                 crate::log!("saving preferred stream: {e}");
                             }
                         }
@@ -144,7 +146,7 @@ impl Component for Detail {
                         let duration = watch.peek().as_ref().filter(|w| w.video_id == vid).map_or(0., |w| w.duration);
                         let mut state = record_playback(preview(&m), &vid, Progress { position: start, duration }, None, now());
                         state.stream_url = Some(req.url.clone());
-                        match ctx.store.put(&ctx.profile(), "progress", &m.id, &state) {
+                        match ctx.store.put(&me, "progress", &m.id, &state) {
                             Ok(()) => {
                                 watch.set(Some(state));
                                 ctx.refresh_local_rows();
@@ -222,10 +224,10 @@ impl Component for Detail {
                         }
                         let mut state = record_playback(preview(&m), &vid, p, next.clone(), now());
                         state.stream_url = Some(req.url.clone());
-                        let saved = ctx.store.put(&ctx.profile(), "progress", &m.id, &state).and_then(|()| {
+                        let saved = ctx.store.put(&me, "progress", &m.id, &state).and_then(|()| {
                             if finished {
                                 watched.write().insert(vid.clone());
-                                ctx.store.put(&ctx.profile(), "watched", &vid, &true)?;
+                                ctx.store.put(&me, "watched", &vid, &true)?;
                             }
                             Ok(())
                         });

@@ -588,6 +588,10 @@ impl Ctx {
 
     /// Shows "Who's watching?" (Switch profile).
     pub fn lock(&self) {
+        // Playback stops first: the player sits on top of everything and takes the keys.
+        if let Some(p) = self.player.peek().clone() {
+            let _ = p.send(player::ToPlayer::Stop);
+        }
         let mut locked = self.locked;
         locked.set(true);
     }
@@ -609,9 +613,13 @@ impl Ctx {
             rows.set(vec![]);
             loading.set(true);
             new.set(Default::default());
-            spawn(load_rows(self.clone()));
-            spawn(library::find_new_episodes(self.clone()));
-            let _ = RouterContext::get().push(Route::Home);
+            // The window's tasks: the gate that asked goes away at once, and its own would go with it.
+            spawn_in_window(load_rows(self.clone()));
+            spawn_in_window(library::find_new_episodes(self.clone()));
+            // From "Who's watching?" (in the router); the sync loop runs above it and stays put.
+            if let Some(router) = try_consume_context::<RouterContext>() {
+                let _ = router.push(Route::Home);
+            }
         }
         locked.set(false);
     }
@@ -1223,10 +1231,12 @@ fn handle_key(ctx: &Ctx, registry: &Registry, mut nav_sheet: State<bool>, key: &
         ctx.toggle_fullscreen();
         return;
     }
-    profiles::touch(&ctx.profile());
-    // "Who's watching?": arrows move between its buttons; there is no page to go back to.
+    // "Who's watching?": arrows move between its buttons; there is no page to go back to. Keys
+    // here aren't the profile being used (that would let it skip its PIN).
     if *ctx.locked.peek() {
         match *key {
+            #[cfg(target_os = "android")]
+            Key::Named(NamedKey::Escape) => android_to_background(),
             Key::Named(NamedKey::ArrowUp) => drop(registry.navigate(Dir::Up, false)),
             Key::Named(NamedKey::ArrowDown) => drop(registry.navigate(Dir::Down, false)),
             Key::Named(NamedKey::ArrowLeft) => drop(registry.navigate(Dir::Left, false)),
@@ -1235,6 +1245,7 @@ fn handle_key(ctx: &Ctx, registry: &Registry, mut nav_sheet: State<bool>, key: &
         }
         return;
     }
+    profiles::touch(&ctx.profile());
     // Back (or Esc) closes the phone's side menu before anything else.
     if *key == Key::Named(NamedKey::Escape) && *nav_sheet.peek() {
         nav_sheet.set(false);
@@ -1453,7 +1464,11 @@ impl Component for Shell {
             })
             .on_global_pointer_up({
                 let ctx = ctx.clone();
-                move |_| profiles::touch(&ctx.profile())
+                move |_| {
+                    if !*ctx.locked.peek() {
+                        profiles::touch(&ctx.profile());
+                    }
+                }
             })
             .background(theme::theme().bg)
             .color(Color::WHITE)

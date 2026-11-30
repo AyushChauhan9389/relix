@@ -107,7 +107,8 @@ impl Rtx {
         let to_hdr = self.hdr && !hdr_source;
         match (upscale, to_hdr) {
             (false, false) => None,
-            (true, false) => Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=nv12".into()),
+            // HDR video keeps its 10 bits.
+            (true, false) => Some(format!("d3d11vpp=scale=2:scaling-mode=nvidia:format={}", if hdr_source { "p010" } else { "nv12" })),
             (false, true) => Some("d3d11vpp=format=x2bgr10:nvidia-true-hdr=yes".into()),
             (true, true) => Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=x2bgr10:nvidia-true-hdr=yes".into()),
         }
@@ -686,7 +687,7 @@ mod tests {
         assert_eq!(both.filter(1080, false).as_deref(), Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=x2bgr10:nvidia-true-hdr=yes"));
         // 4K has no upscaling left, and HDR video needs no conversion.
         assert_eq!(both.filter(2160, false).as_deref(), Some("d3d11vpp=format=x2bgr10:nvidia-true-hdr=yes"));
-        assert_eq!(both.filter(1080, true).as_deref(), Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=nv12"));
+        assert_eq!(both.filter(1080, true).as_deref(), Some("d3d11vpp=scale=2:scaling-mode=nvidia:format=p010"));
         assert_eq!(both.filter(2160, true), None);
         assert_eq!(Rtx::default().filter(720, false), None);
         assert_eq!(cfg!(windows), both.on());

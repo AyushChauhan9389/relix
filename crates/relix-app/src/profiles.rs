@@ -213,6 +213,8 @@ impl Component for Gate {
         let mut resting = use_state(|| false);
         let mut forgot = use_state(|| false);
         let password = use_state(String::new);
+        // Signed out (the session ended, or "Sign out everywhere"): the account's email too.
+        let email = use_state(String::new);
         let mut note = use_state(|| None::<String>);
         let all = list(&ctx.store, &ctx.main);
 
@@ -269,12 +271,17 @@ impl Component for Gate {
             let (ctx, enter) = (ctx.clone(), enter.clone());
             move |()| {
                 let Some((id, mut info)) = asking.peek().clone() else { return };
-                let (ctx, enter, pass) = (ctx.clone(), enter.clone(), password.peek().clone());
+                let (ctx, enter, pass, mail) = (ctx.clone(), enter.clone(), password.peek().clone(), email.peek().trim().to_owned());
                 note.set(Some("Checking…".into()));
                 spawn(async move {
-                    // Signed out, there's no password to check: the PIN goes (only the main
-                    // profile can sign out).
-                    let ok = if sync::account(&ctx.store).is_some() { sync::password_ok(&ctx, &pass).await } else { Ok(()) };
+                    // The account's password removes a PIN; signed out, signing back in proves it.
+                    let ok = if sync::account(&ctx.store).is_some() {
+                        sync::password_ok(&ctx, &pass).await
+                    } else if mail.is_empty() || pass.is_empty() {
+                        Err("enter the account's email and password".into())
+                    } else {
+                        sync::sign_in(&ctx, &mail, &pass).await
+                    };
                     match ok {
                         Ok(()) => {
                             info.pin = None;
@@ -368,8 +375,9 @@ impl Component for Gate {
                 let mut pad = Some(pad);
                 let col = if *forgot.read() {
                     let signed_in = sync::account(&ctx.store).is_some();
-                    col.child(label().text(if signed_in { "Type your Relix account's password to remove this PIN." } else { "Remove this profile's PIN?" }).font_size(14.).color(theme().muted))
-                        .maybe(signed_in, |el| el.child(rect().width(Size::px(280.)).child(Field(Input::new(password).width(Size::fill()).mode(InputMode::new_password()).placeholder("Account password")))))
+                    col.child(label().text(if signed_in { "Type your Relix account's password to remove this PIN." } else { "Sign in to the Relix account to remove this PIN." }).font_size(14.).color(theme().muted))
+                        .maybe(!signed_in, |el| el.child(rect().width(Size::px(280.)).child(Field(Input::new(email).width(Size::fill()).placeholder("Account email")))))
+                        .child(rect().width(Size::px(280.)).child(Field(Input::new(password).width(Size::fill()).mode(InputMode::new_password()).placeholder("Account password"))))
                         .child(Focusable::new(button("Remove PIN", theme().primary.0, theme().primary.1), reset))
                 } else {
                     let col = col.child(dots);
@@ -471,7 +479,7 @@ impl Component for Manage {
                     return note.set(Some("A PIN is 4 digits.".into()));
                 }
                 let new = save_id == "new";
-                let id = if new { format!("p{:08x}", u32::from_le_bytes(getrandom_4())) } else { save_id.clone() };
+                let id = if new { new_id("p") } else { save_id.clone() };
                 let kept = old_save.as_ref().and_then(|o| o.pin.clone()).filter(|_| !*drop_pin.peek());
                 let info = Info {
                     name: typed,
@@ -673,6 +681,11 @@ impl Component for Manage {
                 )
             })
     }
+}
+
+/// A fresh id for a profile or a theme: `prefix` and eight random hex digits.
+pub fn new_id(prefix: &str) -> String {
+    format!("{prefix}{:08x}", u32::from_le_bytes(getrandom_4()))
 }
 
 fn getrandom_4() -> [u8; 4] {

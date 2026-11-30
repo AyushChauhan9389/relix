@@ -42,7 +42,11 @@ impl Component for Settings {
             }
         };
         // Remembered across remounts: using a theme redraws every page, this one included.
-        let mut tab = use_state(|| TAB.with(std::cell::Cell::get));
+        // The Profiles tab is the main profile's only.
+        let mut tab = use_state(|| match TAB.with(std::cell::Cell::get) {
+            3 if !ctx.is_main() => 0,
+            t => t,
+        });
         let shown = *tab.read();
         let features = shown == 1;
         let tab_pill = |which: u8, name: &'static str| {
@@ -462,7 +466,7 @@ impl Component for RtxVideo {
             .child(label().text("NVIDIA RTX video (experimental)").font_size(16.).font_weight(FontWeight::BOLD))
             .child(
                 label()
-                    .text("For NVIDIA RTX graphics cards with RTX Video turned on in the NVIDIA app. With either switch on, video plays in the player's own full-screen window with basic controls (Esc or Q closes it): Skip Intro, the next-episode card and Watch Together stay in Relix's own player.")
+                    .text("For NVIDIA RTX graphics cards with RTX Video turned on in the NVIDIA app. With either switch on, video plays in the player's own full-screen window with basic controls (Q closes it, Esc leaves full screen): Skip Intro, the next-episode card and Watch Together stay in Relix's own player.")
                     .font_size(13.)
                     .color(theme().muted),
             )

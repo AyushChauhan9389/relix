@@ -82,7 +82,7 @@ impl Component for Gallery {
                 .maybe(own, |el| el.child(small("Edit", Color::WHITE, edit(id.to_owned()))))
                 // A copy to change: the way to start from a built-in theme.
                 .child(small("Duplicate", Color::WHITE, EventHandler::new(move |()| {
-                    let id = format!("c{}", crate::library::now());
+                    let id = crate::profiles::new_id("c");
                     let name: String = format!("{} copy", copy.name).chars().take(30).collect();
                     copy_ctx.save_theme(&id, Some(&Custom { name, ..copy.clone() }));
                     drop(RouterContext::get().push(Route::ThemeEditor { id }));
@@ -218,7 +218,7 @@ impl Component for ThemeEditor {
             start,
             new,
             on_save: EventHandler::new(move |t: Custom| {
-                let id = if new { format!("c{}", crate::library::now()) } else { id.clone() };
+                let id = if new { crate::profiles::new_id("c") } else { id.clone() };
                 save_ctx.save_theme(&id, Some(&t));
                 save_ctx.set_theme(&id);
                 RouterContext::get().go_back();
@@ -349,6 +349,7 @@ impl Component for Editor {
                             d.layout = look;
                             // Its first style: the other layout's ids mean nothing here.
                             d.nav = String::new();
+                            nav_draft.set(None);
                         }
                     },
                 )
