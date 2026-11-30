@@ -110,29 +110,9 @@ impl Component for Gallery {
         let grid = |themes: Vec<Element>| rect().width(Size::fill()).spacing(12.).children(themes.chunks(if phone { 1 } else { 3 }).map(|row| rect().horizontal().spacing(12.).children(row.to_vec()).into_element()));
         let heading = |text: &'static str| label().text(text).font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(16., 0., 0., 0.));
         let own = ctx.custom_themes();
-        let header = ctx.header.read().clone();
         rect()
             .width(Size::fill())
             .spacing(12.)
-            .child(heading("TOP BAR"))
-            .child(label().text("How the bar at the top looks in themes with the top bar layout, on computers and TVs.").font_size(13.).color(theme().muted))
-            .children(crate::home::headers().collect::<Vec<_>>().chunks(3).map(|row| {
-                rect()
-                    .horizontal()
-                    .spacing(6.)
-                    .children(row.iter().map(|(id, name)| {
-                        let (on, ctx, id) = (header == *id, ctx.clone(), *id);
-                        Focusable {
-                            radius: 8.,
-                            ..Focusable::new(
-                                rect().padding(if phone { Gaps::new(8., 10., 8., 10.) } else { Gaps::new(8., 16., 8., 16.) }).corner_radius(8.).background(if on { Color::WHITE } else { theme().raised.into() }).child(label().text(*name).font_size(14.).font_weight(FontWeight::BOLD).color(if on { (0, 0, 0) } else { (225, 225, 225) })),
-                                move |()| ctx.set_header(id),
-                            )
-                        }
-                        .into_element()
-                    }))
-                    .into_element()
-            }))
             .child(heading("BUILT IN"))
             .child(grid(theme::built_in().iter().map(|(id, t)| card(id, t, false)).collect()))
             .child(heading("YOUR THEMES"))
@@ -270,6 +250,11 @@ impl Component for Editor {
         let start = self.start.clone();
         let mut draft = use_state(|| start);
         let name = use_state(|| draft.peek().name.clone());
+        // The real top bar or sidebar tries out the style being picked, until the editor closes.
+        let ctx = use_consume::<Ctx>();
+        let mut nav_draft = ctx.nav_draft;
+        use_drop(move || nav_draft.set(None));
+        let app_look = *ctx.look.read();
         let mut sel = use_state(|| 5usize);
         let first = *slot(&mut draft.peek().clone(), 5);
         let mut hsv = use_state(|| theme::rgb_to_hsv(first));
@@ -358,10 +343,35 @@ impl Component for Editor {
                 radius: 6.,
                 ..Focusable::new(
                     rect().padding(Gaps::new(8., 18., 8., 18.)).corner_radius(6.).maybe(on, |el| el.background((255, 255, 255))).child(label().text(text).font_size(14.).font_weight(FontWeight::BOLD).color(if on { (0, 0, 0) } else { theme().muted })),
-                    move |()| draft.write().layout = look,
+                    move |()| {
+                        let mut d = draft.write();
+                        if d.layout != look {
+                            d.layout = look;
+                            // Its first style: the other layout's ids mean nothing here.
+                            d.nav = String::new();
+                        }
+                    },
                 )
             }
         };
+        let styles: Vec<(&'static str, &'static str)> = if t.layout == Look::Stremio { crate::home::sidebar_styles().collect() } else { crate::home::top_bar_styles().collect() };
+        let current_style = styles.iter().find(|(id, _)| *id == t.nav).map_or(styles[0].0, |(id, _)| id);
+        let style_chip = |(id, title): &(&'static str, &'static str)| {
+            let (on, id, layout) = (*id == current_style, *id, t.layout);
+            Focusable {
+                radius: 8.,
+                ..Focusable::new(
+                    rect().padding(Gaps::new(8., 14., 8., 14.)).corner_radius(8.).background(if on { Color::WHITE } else { theme().raised.into() }).child(label().text(*title).font_size(14.).font_weight(FontWeight::BOLD).color(if on { (0, 0, 0) } else { (225, 225, 225) })),
+                    move |()| {
+                        draft.write().nav = id.to_owned();
+                        // Shown live when the app wears this layout already.
+                        nav_draft.set((layout == app_look).then(|| id.to_owned()));
+                    },
+                )
+            }
+            .into_element()
+        };
+        let style_rows = styles.chunks(if phone { 2 } else { 5 }).map(|row| rect().horizontal().spacing(6.).children(row.iter().map(style_chip)).into_element()).collect::<Vec<_>>();
         let heading = |text: &'static str| label().text(text).font_size(12.).font_weight(FontWeight::BOLD).color(theme().muted).margin(Gaps::new(8., 0., 0., 0.));
         let (on_save, on_delete) = (self.on_save.clone(), self.on_delete.clone());
         let save = move |()| {
@@ -382,6 +392,9 @@ impl Component for Editor {
                     .child(layout(Look::Netflix, "Top bar"))
                     .child(layout(Look::Stremio, "Sidebar")),
             )
+            .child(heading(if t.layout == Look::Stremio { "SIDEBAR STYLE" } else { "TOP BAR STYLE" }))
+            .maybe(t.layout != app_look, |el| el.child(label().text("Save to see it: the app has the other layout right now.").font_size(13.).color(theme().muted)))
+            .children(style_rows)
             .child(heading("COLOURS"))
             .child(colours)
             .child(heading("CORNERS"))

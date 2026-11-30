@@ -218,17 +218,19 @@ enum Header {
 
 const STYLES: [(&str, &str, Header); 3] = [("clear", "See-through", Header::SeeThrough), ("islands", "Islands", Header::Islands), ("liquid", "Liquid glass", Header::Liquid)];
 
-/// The style a profile gets until it picks one, and in place of styles that were removed.
-pub const DEFAULT_HEADER: &str = "clear";
-
-/// The top bar looks to pick from (Settings, Themes): id and name.
-pub fn headers() -> impl Iterator<Item = (&'static str, &'static str)> {
+/// The top bar looks a theme can have (its `nav`): id and name.
+pub fn top_bar_styles() -> impl Iterator<Item = (&'static str, &'static str)> {
     STYLES.iter().map(|(id, name, _)| (*id, *name))
+}
+
+/// The theme's nav style, or the one the theme editor is trying out.
+fn nav_style(ctx: &Ctx) -> String {
+    ctx.nav_draft.read().clone().unwrap_or_else(|| ctx.theme.read().1.nav.clone())
 }
 
 /// `compact` (a narrow window) tightens the margins and gaps so every link still fits on one line.
 pub fn nav(active: Option<NavLink>, ctx: &Ctx, compact: bool) -> Rect {
-    let chosen = ctx.header.read().clone();
+    let chosen = nav_style(ctx);
     let style = STYLES.iter().find(|(id, ..)| *id == chosen).map_or(Header::SeeThrough, |(.., h)| *h);
     let mark = match style {
         Header::SeeThrough => Mark::Bold,
@@ -951,7 +953,6 @@ fn fullscreen_button(ctx: &Ctx) -> Focusable {
     )
 }
 
-pub const SIDEBAR_W: f32 = 80.;
 
 /// 24px stroke icons for the Stremio sidebar; SvgViewer tints the root stroke.
 const ICON_HOME: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg>"#;
@@ -966,29 +967,144 @@ const ICON_EXIT_FULLSCREEN: &str = r#"<svg viewBox="0 0 24 24" fill="none" strok
 const ICON_FRIENDS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5c2.5 0 4.5 1.5 4.5 4.5"/></svg>"#;
 const ICON_ACCOUNT: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>"#;
 
-/// Stremio's left rail: wordmark, then icon links; the current one sits on a grey pill.
-pub fn sidebar(active: Option<NavLink>) -> Rect {
-    let item = move |which: NavLink, icon: &'static str, text: &'static str, to: Route| {
-        SideItem { icon, text, to, active: active == Some(which) }
-    };
-    rect()
-        .position(Position::new_absolute().top(0.).left(0.))
-        .width(Size::px(SIDEBAR_W))
-        .height(Size::percent(100.))
+/// What a sidebar sits on.
+#[derive(Clone, Copy, PartialEq)]
+enum SideBehind {
+    /// The page's colour.
+    Page,
+    /// The page's colour, a line along its right edge.
+    Line,
+    /// The cards' colour.
+    Card,
+    /// The cards' colour, see-through, a line along its right edge.
+    Glass,
+    Liquid,
+}
+
+/// How a sidebar link is laid out.
+#[derive(Clone, Copy, PartialEq)]
+enum SideItems {
+    /// The icon over its name.
+    Stacked,
+    Icons,
+    /// The icon beside its name.
+    Rows,
+}
+
+/// How the current page's link is marked.
+#[derive(Clone, Copy, PartialEq)]
+enum SideMark {
+    /// A grey patch.
+    Pill,
+    /// An accent bar on its left edge.
+    Bar,
+    /// The icon and name in the accent colour.
+    Accent,
+    /// The icon on an accent circle.
+    Circle,
+    /// A patch tinted with the accent colour.
+    Tint,
+    /// A brighter piece of glass.
+    Lens,
+}
+
+/// One look of the Stremio layout's sidebar.
+struct Side {
+    id: &'static str,
+    name: &'static str,
+    /// Its own width; floating ones keep a margin on each side too.
+    width: f32,
+    /// Inset from the window's edges with rounded corners.
+    floating: bool,
+    /// Only as tall as its links, in the middle of the window's height.
+    dock: bool,
+    behind: SideBehind,
+    items: SideItems,
+    mark: SideMark,
+}
+
+const SIDES: [Side; 10] = [
+    Side { id: "rail", name: "Classic", width: 80., floating: false, dock: false, behind: SideBehind::Page, items: SideItems::Stacked, mark: SideMark::Pill },
+    Side { id: "edge", name: "Accent edge", width: 80., floating: false, dock: false, behind: SideBehind::Line, items: SideItems::Stacked, mark: SideMark::Bar },
+    Side { id: "slim", name: "Slim", width: 64., floating: false, dock: false, behind: SideBehind::Page, items: SideItems::Icons, mark: SideMark::Circle },
+    Side { id: "wide", name: "Wide", width: 220., floating: false, dock: false, behind: SideBehind::Card, items: SideItems::Rows, mark: SideMark::Pill },
+    Side { id: "wide-tint", name: "Wide tint", width: 220., floating: false, dock: false, behind: SideBehind::Line, items: SideItems::Rows, mark: SideMark::Tint },
+    Side { id: "glow", name: "Glow", width: 80., floating: false, dock: false, behind: SideBehind::Glass, items: SideItems::Stacked, mark: SideMark::Accent },
+    Side { id: "floating", name: "Floating", width: 76., floating: true, dock: false, behind: SideBehind::Card, items: SideItems::Stacked, mark: SideMark::Pill },
+    Side { id: "floating-wide", name: "Floating wide", width: 210., floating: true, dock: false, behind: SideBehind::Card, items: SideItems::Rows, mark: SideMark::Tint },
+    Side { id: "liquid-rail", name: "Liquid glass", width: 76., floating: true, dock: false, behind: SideBehind::Liquid, items: SideItems::Stacked, mark: SideMark::Lens },
+    Side { id: "dock", name: "Dock", width: 64., floating: true, dock: true, behind: SideBehind::Liquid, items: SideItems::Icons, mark: SideMark::Lens },
+];
+
+/// The gap around a floating sidebar.
+const SIDE_MARGIN: f32 = 12.;
+
+/// The sidebar looks a theme can have (its `nav`): id and name.
+pub fn sidebar_styles() -> impl Iterator<Item = (&'static str, &'static str)> {
+    SIDES.iter().map(|s| (s.id, s.name))
+}
+
+fn side_style(ctx: &Ctx) -> &'static Side {
+    let chosen = nav_style(ctx);
+    SIDES.iter().find(|s| s.id == chosen).unwrap_or(&SIDES[0])
+}
+
+/// The room the sidebar takes at the window's left, pages start after it.
+pub fn sidebar_w(ctx: &Ctx) -> f32 {
+    let s = side_style(ctx);
+    s.width + if s.floating { 2. * SIDE_MARGIN } else { 0. }
+}
+
+/// The Stremio layout's sidebar: the logo, then its links, in the theme's sidebar style.
+pub fn sidebar(active: Option<NavLink>, ctx: &Ctx) -> Rect {
+    let s = side_style(ctx);
+    let rows = s.items == SideItems::Rows;
+    let item = move |which: NavLink, icon: &'static str, text: &'static str, to: Route| SideItem { icon, text, to, active: active == Some(which), items: s.items, mark: s.mark };
+    let line = |fill: Color| Border::new().fill(fill).width(BorderWidth { top: 0., right: 1., bottom: 0., left: 0. });
+    let surface = theme().surface;
+    let panel = rect()
+        .width(Size::px(s.width))
+        .height(if s.dock { Size::auto() } else { Size::fill() })
+        .padding(if s.dock { Gaps::new(12., 0., 12., 0.) } else { Gaps::new(0., if rows { 12. } else { 0. }, 0., if rows { 12. } else { 0. }) })
         .spacing(4.)
-        .cross_align(Alignment::Center)
-        .background(theme().bg)
-        .child(
-            rect().height(Size::px(64.)).main_align(Alignment::Center).child(
-                Link::new(Route::Home).child(logo(46.)),
-            ),
-        )
+        .cross_align(if rows { Alignment::Start } else { Alignment::Center })
+        .maybe(s.floating, |el| el.corner_radius(if s.dock { s.width / 2. } else { 22. }));
+    let panel = match s.behind {
+        SideBehind::Page => panel.background(theme().bg),
+        SideBehind::Line => panel.background(theme().bg).border(line(theme().border.into())),
+        SideBehind::Card if s.floating => panel.background(surface).border(Border::new().fill((255, 255, 255, 0.08)).width(1.)).shadow(Shadow::new().y(8.).blur(24.).color((0, 0, 0, 0.45))),
+        SideBehind::Card => panel.background(surface),
+        SideBehind::Glass => panel.background((surface.0, surface.1, surface.2, 0.7)).border(line(Color::from((255, 255, 255, 0.1)))),
+        SideBehind::Liquid => liquid_glass(panel, if s.dock { s.width / 2. } else { 22. }),
+    };
+    let panel = panel
+        // The dock has no room for the logo: it sits in the window's corner instead.
+        .maybe(!s.dock, |el| {
+            el.child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(64.))
+                    .main_align(Alignment::Center)
+                    .cross_align(if rows { Alignment::Start } else { Alignment::Center })
+                    .padding(Gaps::new(0., 0., 0., if rows { 8. } else { 0. }))
+                    .child(Link::new(Route::Home).child(logo(46.))),
+            )
+        })
         .child(item(NavLink::Home, ICON_HOME, "Board", Route::Home))
         .child(item(NavLink::Movies, ICON_MOVIES, "Movies", Route::Browse { kind: "movie".into() }))
         .child(item(NavLink::Series, ICON_SERIES, "Series", Route::Browse { kind: "series".into() }))
         .child(item(NavLink::MyList, ICON_LIBRARY, "Library", Route::MyList))
         .child(item(NavLink::Friends, ICON_FRIENDS, "Friends", Route::Friends))
-        .child(item(NavLink::Addons, ICON_ADDONS, "Addons", Route::Addons))
+        .child(item(NavLink::Addons, ICON_ADDONS, "Addons", Route::Addons));
+    let area = rect().position(Position::new_absolute().top(0.).left(0.)).width(Size::px(sidebar_w(ctx))).height(Size::percent(100.));
+    if s.dock {
+        return area
+            .padding(Gaps::new_all(SIDE_MARGIN))
+            .main_align(Alignment::Center)
+            .child(rect().position(Position::new_absolute().top(SIDE_MARGIN).left(SIDE_MARGIN)).child(Link::new(Route::Home).child(logo(40.))))
+            .child(panel);
+    }
+    area.maybe(s.floating, |el| el.padding(Gaps::new_all(SIDE_MARGIN))).child(panel)
 }
 
 /// Opens Downloads, and shows how they're going: the running one's percent, "!" when one failed.
@@ -1051,6 +1167,10 @@ impl Component for ProfileButton {
         // Worth offering once there's another profile to go to, or a PIN to lock this one behind.
         let switch = me.pin.is_some() || crate::profiles::list(&ctx.store, &ctx.main).len() > 1;
         let (rail, size) = (self.rail, if self.rail { 44. } else { 38. });
+        let side = side_style(&ctx);
+        let margin = if side.floating { SIDE_MARGIN } else { 0. };
+        // Under the links: in the middle of a narrow sidebar, at the start of a wide one.
+        let left = if side.items == SideItems::Rows { margin + 20. } else { (sidebar_w(&ctx) - size) / 2. };
         // `to`: the page it opens; none is Switch profile.
         let entry = move |icon: &'static str, text: &'static str, to: Option<Route>| Focusable {
             radius: 8.,
@@ -1109,7 +1229,7 @@ impl Component for ProfileButton {
                 .maybe(*open.read(), |el| el.child(rect().position(Position::new_absolute().top(size + 8.).right(0.)).layer(Layer::OverlayLevel(3)).child(menu)));
         }
         rect()
-            .position(Position::new_absolute().left((SIDEBAR_W - size) / 2.).bottom(16.))
+            .position(Position::new_absolute().left(left).bottom(16. + margin + if side.dock { 0. } else { 4. }))
             .layer(Layer::OverlayLevel(2))
             .spacing(8.)
             .maybe(*open.read(), |el| el.child(menu))
@@ -1238,7 +1358,7 @@ impl Component for NavSheet {
 
 /// The phone layout's bottom tabs, in both looks.
 pub fn tab_bar(active: Option<NavLink>) -> Rect {
-    let item = move |which: NavLink, icon: &'static str, text: &'static str, to: Route| SideItem { icon, text, to, active: active == Some(which) };
+    let item = move |which: NavLink, icon: &'static str, text: &'static str, to: Route| SideItem { icon, text, to, active: active == Some(which), items: SideItems::Stacked, mark: SideMark::Pill };
     rect()
         .width(Size::fill())
         .height(Size::px(TAB_BAR_H))
@@ -1256,47 +1376,57 @@ pub fn tab_bar(active: Option<NavLink>) -> Rect {
 
 pub const TAB_BAR_H: f32 = 60.;
 
-/// A sidebar link: grey pill and white when current, lighter on hover.
+/// A sidebar link, drawn as the sidebar style says; lighter on hover.
 #[derive(PartialEq)]
 struct SideItem {
     icon: &'static str,
     text: &'static str,
     to: Route,
     active: bool,
+    items: SideItems,
+    mark: SideMark,
 }
 
 impl Component for SideItem {
     fn render(&self) -> impl IntoElement {
         let mut hovered = use_state(|| false);
+        let (on, mark) = (self.active, self.mark);
+        let accent: Color = theme().accent.into();
+        // Marks that colour the link itself.
+        let lit = on && mark == SideMark::Accent;
         let color = use_animation_transition(self.active || *hovered.read(), |from, to| {
             let c = |bright: bool| if bright { (255, 255, 255) } else { theme().muted };
             AnimColor::new(c(from), c(to)).time(HOVER_MS)
         });
-        let c: Color = (&*color.read()).into();
+        let c: Color = if lit { accent } else { (&*color.read()).into() };
         let to = self.to.clone();
+        let (a_r, a_g, a_b) = theme().accent;
+        let icon = SvgViewer::new(self.icon.as_bytes()).width(Size::px(22.)).height(Size::px(22.)).stroke(if on && mark == SideMark::Circle { Color::WHITE } else { c });
+        let icon = if mark == SideMark::Circle {
+            rect().width(Size::px(40.)).height(Size::px(40.)).corner_radius(20.).center().maybe(on, |el| el.background(accent)).child(icon).into_element()
+        } else {
+            icon.into_element()
+        };
+        let name = label().text(self.text).color(c).maybe(on, |el| el.font_weight(FontWeight::BOLD));
+        let face = match self.items {
+            SideItems::Stacked => rect().width(Size::px(64.)).padding(Gaps::new(9., 0., 7., 0.)).spacing(5.).cross_align(Alignment::Center).child(icon).child(name.font_size(11.)),
+            SideItems::Icons => rect().width(Size::px(48.)).height(Size::px(48.)).center().child(icon),
+            SideItems::Rows => rect().width(Size::fill()).horizontal().cross_align(Alignment::Center).spacing(14.).padding(Gaps::new(11., 14., 11., 14.)).child(icon).child(name.font_size(15.)),
+        };
+        let face = match mark {
+            SideMark::Pill => face.corner_radius(12.).maybe(on, |el| el.background(theme().raised)),
+            SideMark::Tint => face.corner_radius(12.).maybe(on, |el| el.background((a_r, a_g, a_b, 0.18))),
+            SideMark::Lens => face.corner_radius(14.).maybe(on, |el| el.background((255, 255, 255, 0.16)).border(Border::new().fill((255, 255, 255, 0.25)).width(1.)).shadow(Shadow::new().inset().y(1.).color((255, 255, 255, 0.3)))),
+            // A 3px accent bar against its left edge.
+            SideMark::Bar => rect().horizontal().cross_align(Alignment::Center).child(rect().width(Size::px(3.)).height(Size::px(28.)).corner_radius(2.).background(if on { accent } else { Color::TRANSPARENT })).child(face),
+            SideMark::Accent | SideMark::Circle => face,
+        };
         Focusable {
             radius: 12.,
             grow: 1.,
             rail: true,
-            ..Focusable::new(
-                rect()
-                    .width(Size::px(64.))
-                    .padding(Gaps::new(9., 0., 7., 0.))
-                    .spacing(5.)
-                    .corner_radius(12.)
-                    .cross_align(Alignment::Center)
-                    .maybe(self.active, |el| el.background(theme().raised))
-                    .on_pointer_enter(move |_| hovered.set(true))
-                    .on_pointer_leave(move |_| hovered.set(false))
-                    .child(
-                        SvgViewer::new(self.icon.as_bytes())
-                            .width(Size::px(22.))
-                            .height(Size::px(22.))
-                            .stroke(c),
-                    )
-                    .child(label().text(self.text).font_size(11.).color(c)),
-                move |()| drop(RouterContext::get().push(to.clone())),
-            )
+            width: (self.items == SideItems::Rows).then_some(Size::fill()),
+            ..Focusable::new(face.on_pointer_enter(move |_| hovered.set(true)).on_pointer_leave(move |_| hovered.set(false)), move |()| drop(RouterContext::get().push(to.clone())))
         }
     }
 }

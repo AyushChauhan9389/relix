@@ -158,6 +158,10 @@ pub struct Custom {
     pub cta: (Rgb, Rgb),
     pub primary: (Rgb, Rgb),
     pub radius: f32,
+    /// How its top bar or sidebar looks (home::top_bar_styles, home::sidebar_styles); empty is
+    /// the layout's first style.
+    #[serde(default)]
+    pub nav: String,
 }
 
 /// Text is white everywhere, so the colours behind it stay at most this bright (HSV value).
@@ -172,7 +176,7 @@ impl Custom {
     /// A look's colours, as the starting point of a new theme.
     pub fn of(name: &str, p: &Palette) -> Self {
         let layout = if p.sidebar { Look::Stremio } else { Look::Netflix };
-        Custom { name: name.to_owned(), layout, bg: p.bg, surface: p.surface, raised: p.raised, border: p.border, muted: p.muted, accent: p.accent, cta: p.cta, primary: p.primary, radius: p.radius }
+        Custom { name: name.to_owned(), layout, bg: p.bg, surface: p.surface, raised: p.raised, border: p.border, muted: p.muted, accent: p.accent, cta: p.cta, primary: p.primary, radius: p.radius, nav: String::new() }
     }
 
     pub fn palette(&self) -> Palette {
@@ -205,12 +209,13 @@ pub fn built_in() -> Vec<(&'static str, Custom)> {
         primary: (accent, (255, 255, 255)),
         ..Custom::of(name, &palette(layout))
     };
+    let nav = |t: Custom, nav: &str| Custom { nav: nav.into(), ..t };
     vec![
-        ("netflix", Custom::of("Netflix", &NETFLIX)),
-        ("stremio", Custom::of("Stremio", &STREMIO)),
-        ("ocean", dark("Ocean", Look::Netflix, (10, 18, 30), (18, 30, 48), (34, 52, 78), (26, 40, 62), (56, 152, 255))),
-        ("forest", dark("Forest", Look::Stremio, (10, 20, 14), (18, 32, 24), (34, 56, 42), (26, 42, 32), (52, 199, 120))),
-        ("midnight", dark("Midnight", Look::Netflix, (0, 0, 0), (14, 14, 14), (34, 34, 34), (24, 24, 24), (255, 176, 32))),
+        ("netflix", nav(Custom::of("Netflix", &NETFLIX), "clear")),
+        ("stremio", nav(Custom::of("Stremio", &STREMIO), "rail")),
+        ("ocean", nav(dark("Ocean", Look::Netflix, (10, 18, 30), (18, 30, 48), (34, 52, 78), (26, 40, 62), (56, 152, 255)), "liquid")),
+        ("forest", nav(dark("Forest", Look::Stremio, (10, 20, 14), (18, 32, 24), (34, 56, 42), (26, 42, 32), (52, 199, 120)), "floating")),
+        ("midnight", nav(dark("Midnight", Look::Netflix, (0, 0, 0), (14, 14, 14), (34, 34, 34), (24, 24, 24), (255, 176, 32)), "islands")),
     ]
 }
 

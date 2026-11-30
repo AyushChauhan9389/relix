@@ -553,8 +553,9 @@ pub struct Ctx {
     pub look: State<Look>,
     /// The theme in use: its id (a built-in's, or one of the viewer's own) and what it looks like.
     pub theme: State<(String, theme::Custom)>,
-    /// How the Netflix layout's top bar looks (home::headers), a setting of the profile.
-    pub header: State<String>,
+    /// The nav style the theme editor is trying out: the real top bar or sidebar shows it until
+    /// the editor closes.
+    pub nav_draft: State<Option<String>>,
     /// Freya's built-in widget colours, following the theme.
     pub widgets: State<Theme>,
     /// A downloaded update waiting for a restart.
@@ -693,19 +694,8 @@ impl Ctx {
         self.sync_soon();
     }
 
-    /// Picks how the top bar looks and syncs the choice.
-    pub fn set_header(&self, style: &str) {
-        if let Err(e) = self.store.put(&self.profile(), "settings", "header", &style) {
-            crate::log!("saving setting: {e}");
-        }
-        self.show_theme();
-        self.sync_soon();
-    }
-
     /// Applies the saved theme (after a change here, or one synced from another device).
     pub fn show_theme(&self) {
-        let mut header = self.header;
-        header.set_if_modified(saved_header(&self.store, &self.profile()));
         let (id, t) = saved_theme(&self.store, &self.profile());
         let (mut look, mut current, mut widgets) = (self.look, self.theme, self.widgets);
         if *current.peek() != (id.clone(), t.clone()) {
@@ -914,7 +904,7 @@ fn app() -> impl IntoElement {
     let widgets = use_init_theme(|| theme::widgets(&theme::theme()));
     let look = use_state(|| saved.1.layout);
     let current_theme = use_state(|| saved.clone());
-    let header = use_state(|| saved_header(&store, &profile));
+    let nav_draft = use_state(|| None);
     let saved = store.get::<Vec<Addon>>(&main, "addons", "list").ok().flatten();
     let addons = use_state(|| saved.clone().unwrap_or_default());
     let rows = use_state(Vec::<Row>::new);
@@ -968,7 +958,7 @@ fn app() -> impl IntoElement {
         fullscreen,
         look,
         theme: current_theme,
-        header,
+        nav_draft,
         widgets,
         update: use_state(|| None),
         safe: use_state(Gaps::default),
@@ -1032,12 +1022,6 @@ fn take_turns<T>(a: Vec<T>, b: Vec<T>) -> Vec<T> {
             (x, y) => out.extend(x.into_iter().chain(y)),
         }
     }
-}
-
-/// The top bar style the profile saved, or the default one (also in place of a removed style).
-fn saved_header(store: &Store, profile: &str) -> String {
-    let saved = store.get::<String>(profile, "settings", "header").ok().flatten().unwrap_or_default();
-    home::headers().find(|(id, _)| *id == saved).map_or(home::DEFAULT_HEADER, |(id, _)| id).to_owned()
 }
 
 /// The theme the profile saved: "theme" names it; before themes there was only "look", the layout.
@@ -1451,7 +1435,7 @@ impl Component for Shell {
         } else {
             rect()
                 .expanded()
-                .padding(Gaps::new(0., 0., 0., if sidebar { home::SIDEBAR_W } else { 0. }))
+                .padding(Gaps::new(0., 0., 0., if sidebar { home::sidebar_w(&ctx) } else { 0. }))
                 // Under the player the page stays alive (it runs playback) but is clipped away, so
                 // Freya skips painting it on every video frame.
                 .maybe(playing, |el| el.height(Size::px(0.)).overflow(Overflow::Clip))
@@ -1475,7 +1459,7 @@ impl Component for Shell {
             .color(Color::WHITE)
             .child(if locked { rect().expanded().padding(safe).child(profiles::Gate) } else { body })
             .maybe(!locked && !playing && !phone, |el| {
-                el.child(if sidebar { home::sidebar(active) } else { home::nav(active, &ctx, size.width < 1000.) }.layer(Layer::OverlayLevel(2)))
+                el.child(if sidebar { home::sidebar(active, &ctx) } else { home::nav(active, &ctx, size.width < 1000.) }.layer(Layer::OverlayLevel(2)))
             })
             // The Netflix look has it in its top bar (home::nav).
             .maybe(!locked && phone && !playing && *nav_sheet.read(), |el| {
