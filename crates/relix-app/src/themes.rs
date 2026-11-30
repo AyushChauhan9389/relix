@@ -116,7 +116,7 @@ impl Component for Gallery {
             .spacing(12.)
             .child(heading("TOP BAR"))
             .child(label().text("How the bar at the top looks in themes with the top bar layout, on computers and TVs.").font_size(13.).color(theme().muted))
-            .children(crate::home::headers().collect::<Vec<_>>().chunks(if phone { 3 } else { 5 }).map(|row| {
+            .children(crate::home::headers().collect::<Vec<_>>().chunks(3).map(|row| {
                 rect()
                     .horizontal()
                     .spacing(6.)

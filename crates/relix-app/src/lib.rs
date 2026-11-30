@@ -1034,10 +1034,10 @@ fn take_turns<T>(a: Vec<T>, b: Vec<T>) -> Vec<T> {
     }
 }
 
-/// The top bar style the profile saved; the classic solid bar otherwise.
+/// The top bar style the profile saved, or the default one (also in place of a removed style).
 fn saved_header(store: &Store, profile: &str) -> String {
     let saved = store.get::<String>(profile, "settings", "header").ok().flatten().unwrap_or_default();
-    home::headers().find(|(id, _)| *id == saved).map_or("solid", |(id, _)| id).to_owned()
+    home::headers().find(|(id, _)| *id == saved).map_or(home::DEFAULT_HEADER, |(id, _)| id).to_owned()
 }
 
 /// The theme the profile saved: "theme" names it; before themes there was only "look", the layout.
