@@ -646,6 +646,20 @@ impl Ctx {
 
     /// Re-reads Continue Watching and Downloads into Home, leaving catalog rows as they are.
     pub fn refresh_local_rows(&self) {
+        // A series watched today has no new episode any more (library::has_new_episode counts
+        // only episodes out after the last watch): starting the new one, here or on another
+        // device, takes its mark off.
+        let mut new = self.new_episodes;
+        let today = library::now() / 86_400;
+        let seen: Vec<String> = new
+            .peek()
+            .iter()
+            .filter(|id| self.store.get::<Option<library::WatchState>>(&self.profile(), "progress", id).ok().flatten().flatten().is_some_and(|s| s.updated / 86_400 >= today))
+            .cloned()
+            .collect();
+        if !seen.is_empty() {
+            new.with_mut(|mut n| n.retain(|id| !seen.contains(id)));
+        }
         let mut rows = self.rows;
         let mut next = library::local_rows(&self.store, &self.profile());
         next.extend(rows.peek().iter().filter(|r| !r.id.starts_with("local/")).cloned());
