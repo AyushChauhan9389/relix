@@ -609,6 +609,33 @@ impl Component for PosterRow {
         });
         let progress = self.row.progress.clone();
         let len = if self.row.loading { 8 } else { metas.len() };
+        // The ‹ › arrows show while the pointer is over the row (computers; phones drag).
+        let mut hovered = use_state(|| false);
+        let x = row.controller.position().x;
+        let step = |dir: f32| {
+            move |_| {
+                let controller = row.controller;
+                let from = controller.position().x;
+                // Most of a screen's width, so the last poster in view stays in view.
+                let width = Platform::get().current_window().root_size.peek().width;
+                crate::motion::glide(controller, false, from, from - dir * (width - 2. * side()).max(poster_w()) * 0.85);
+            }
+        };
+        let arrow = |dir: f32| {
+            let pos = if dir < 0. { Position::new_absolute().left(0.).top(0.) } else { Position::new_absolute().right(0.).top(0.) };
+            let (from, to) = if dir < 0. { ((0, 0, 0, 0.75), (0, 0, 0, 0.)) } else { ((0, 0, 0, 0.), (0, 0, 0, 0.75)) };
+            rect()
+                .position(pos)
+                // Over the posters (which lift themselves when hovered), under the top bar.
+                .layer(Layer::OverlayLevel(1))
+                .width(Size::px(52.))
+                .height(Size::px(poster_h()))
+                .center()
+                .background(LinearGradient::new().angle(90.).stop((from, 0.)).stop((to, 100.)))
+                .on_press(step(dir))
+                .child(label().text(if dir < 0. { "‹" } else { "›" }).font_size(44.).color((255, 255, 255)))
+        };
+        let arrows = !phone() && *hovered.read() && !self.row.loading;
         let loading = self.row.loading;
         rect()
             .height(Size::px(row_h()))
@@ -626,7 +653,17 @@ impl Component for PosterRow {
                     .into_element()
             })
             .child(
-                row.wrap(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    // Over the row or any poster in it (enter/leave fire for the element itself only).
+                    .on_pointer_over(move |_| hovered.set_if_modified(true))
+                    .on_pointer_out(move |_| hovered.set_if_modified(false))
+                    // Back only once the row has moved on.
+                    .maybe(arrows && x < 0., |el| el.child(arrow(-1.)))
+                    // On only while there's more to the right.
+                    .maybe(arrows && len as f32 * (poster_w() + 8.) - 8. > Platform::get().current_window().root_size.peek().width - 2. * side() - x + 1., |el| el.child(arrow(1.)))
+                    .child(row.wrap(
                     VirtualScrollView::new_with_data_controlled(
                         (metas, progress, row, loading, new, load_more),
                         |item, (metas, progress, row, loading, new, load_more): &RowData| {
@@ -639,7 +676,17 @@ impl Component for PosterRow {
                                 let m = &metas[item.index];
                                 poster(m, progress.get(item.index).copied(), new.contains(&m.id), Some(*row), poster_w())
                             };
-                            rect().key(item.index).padding(Gaps::new(0., 8., 0., 0.)).child(card).into()
+                            rect()
+                                .key(item.index)
+                                .padding(Gaps::new(0., 8., 0., 0.))
+                                // A touchpad swipe here scrolls the page (focus::wheel_to_page).
+                                .on_wheel(|e: Event<WheelEventData>| {
+                                    if crate::focus::wheel_to_page(&e) {
+                                        e.stop_propagation();
+                                    }
+                                })
+                                .child(card)
+                                .into()
                         },
                         row.controller,
                     )
@@ -648,7 +695,7 @@ impl Component for PosterRow {
                     .drag_scrolling(false)
                     .length(len)
                     .item_size(poster_w() + 8.),
-                ),
+                )),
             )
     }
 }

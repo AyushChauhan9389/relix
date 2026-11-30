@@ -185,6 +185,59 @@ impl Scroller {
     }
 }
 
+thread_local! {
+    /// The page in view, for [`wheel_to_page`].
+    static PAGE: std::cell::Cell<Option<Scroller>> = const { std::cell::Cell::new(None) };
+    /// The touchpad swipe going on: when it last moved, and its speed (points a second).
+    static SWIPE: std::cell::Cell<Option<(Instant, f32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A touchpad swipe over a sideways row scrolls the page, never the row: a swipe is never quite
+/// straight, and Freya gave the row the sideways part and with it the whole gesture. Rows move by
+/// their arrows, a drag, a mouse wheel with Shift, or the keyboard. Returns whether it took the
+/// event (a mouse wheel's it leaves alone: that already scrolls the page, smoothly).
+pub fn wheel_to_page(e: &WheelEventData) -> bool {
+    if e.source != WheelSource::Pixel {
+        return false;
+    }
+    let Some(mut page) = PAGE.with(std::cell::Cell::get) else { return false };
+    let mut controller = page.controller;
+    let y = controller.position().y;
+    match e.phase {
+        TouchPhase::Started => {
+            SWIPE.with(|s| s.set(None));
+            // A coast still going from the last swipe stops.
+            page.touch.with_mut(|mut t| t.generation += 1);
+        }
+        // Linux leaves the coast after the fingers lift to the app (other systems keep sending
+        // the swipe's tail as it slows down).
+        TouchPhase::Ended if cfg!(target_os = "linux") => {
+            if let Some((at, speed)) = SWIPE.with(std::cell::Cell::take)
+                && at.elapsed() < Duration::from_millis(100)
+            {
+                fling(controller, page.touch, page.touch.peek().generation, true, y, speed);
+            }
+        }
+        _ => {}
+    }
+    let dy = e.delta_y as f32;
+    if dy != 0. {
+        controller.scroll_to_y((y + dy) as i32);
+        let now = Instant::now();
+        SWIPE.with(|s| {
+            let speed = match s.get() {
+                Some((at, v)) => {
+                    let secs = (now - at).as_secs_f32().max(0.004);
+                    0.6 * dy / secs + 0.4 * v
+                }
+                None => 0.,
+            };
+            s.set(Some((now, speed)));
+        });
+    }
+    true
+}
+
 /// Lets a thrown view coast to a stop: it starts at the finger's speed and travels about a
 /// third of a second's worth, easing out.
 fn fling(mut controller: ScrollController, touch: State<TouchDrag>, generation: u32, vertical: bool, from: f32, speed: f32) {
@@ -355,9 +408,15 @@ pub fn use_page_scroller(scroller: Scroller) {
     let registry = use_consume::<Registry>();
     use_hook({
         let registry = registry.clone();
-        move || *registry.page.borrow_mut() = Some(scroller)
+        move || {
+            *registry.page.borrow_mut() = Some(scroller);
+            PAGE.with(|p| p.set(Some(scroller)));
+        }
     });
-    use_drop(move || *registry.page.borrow_mut() = None);
+    use_drop(move || {
+        *registry.page.borrow_mut() = None;
+        PAGE.with(|p| p.set(None));
+    });
     // Pages scroll up and down only: Freya also scrolls a view sideways when its content is a
     // little wider than the window, and a touchpad swipe then slid the whole page left.
     use_side_effect(move || {
