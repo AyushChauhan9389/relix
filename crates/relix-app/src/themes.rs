@@ -395,6 +395,15 @@ impl Component for Editor {
             .child(heading(if t.layout == Look::Stremio { "SIDEBAR STYLE" } else { "TOP BAR STYLE" }))
             .maybe(t.layout != app_look, |el| el.child(label().text("Save to see it: the app has the other layout right now.").font_size(13.).color(theme().muted)))
             .children(style_rows)
+            .child(heading("HOME"))
+            .child(
+                rect()
+                    .horizontal()
+                    .cross_align(Alignment::Center)
+                    .spacing(12.)
+                    .child(Switch::new(WritableSetter::new(Readable::from_value(t.hero()), move |on: bool| draft.write().hero = Some(on))))
+                    .child(rect().spacing(2.).child(label().text("Featured titles slider").font_size(15.)).child(label().text("The big rotating titles at the top of Home. Off: Home starts with its rows.").font_size(13.).color(theme().muted))),
+            )
             .child(heading("COLOURS"))
             .child(colours)
             .child(heading("CORNERS"))

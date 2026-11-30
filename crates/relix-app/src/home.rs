@@ -90,8 +90,8 @@ impl Component for Home {
             VirtualScrollView::new_with_data_controlled(
                 (featured, rows, loading),
                 |item, (featured, rows, loading)| {
-                    if item.index == 0 && theme().sidebar {
-                        // The Stremio look has no hero: just room under its top bar.
+                    if item.index == 0 && !theme().hero {
+                        // No featured titles slider: just room under the top bar.
                         rect().height(Size::px(top() - 24.)).into()
                     } else if item.index == 0 {
                         Hero { items: featured.clone(), loading: *loading }.into()
@@ -104,7 +104,7 @@ impl Component for Home {
             .scroll_with_arrows(false)
             .drag_scrolling(false)
             .length(len)
-            .item_size(ItemSize::Dynamic(Callback::new(|i| if i > 0 { row_h() } else if theme().sidebar { top() - 24. } else { hero_h() }))),
+            .item_size(ItemSize::Dynamic(Callback::new(|i| if i > 0 { row_h() } else if !theme().hero { top() - 24. } else { hero_h() }))),
         )
         .into_element()
     }

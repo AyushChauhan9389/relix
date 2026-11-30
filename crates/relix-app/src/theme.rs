@@ -41,8 +41,10 @@ pub struct Palette {
     pub radius: f32,
     /// Space above page content (the top bar floats over it).
     pub top: f32,
-    /// Stremio layout: icon sidebar plus a search bar on top, no hero, titles under posters.
+    /// Stremio layout: icon sidebar plus a search bar on top, titles under posters.
     pub sidebar: bool,
+    /// Home opens with the featured titles slider.
+    pub hero: bool,
 }
 
 const NETFLIX: Palette = Palette {
@@ -61,6 +63,7 @@ const NETFLIX: Palette = Palette {
     radius: 4.,
     top: 100.,
     sidebar: false,
+    hero: true,
 };
 
 /// Black and greys; Stremio's purple only on Play and progress.
@@ -80,6 +83,7 @@ const STREMIO: Palette = Palette {
     radius: 10.,
     top: 88.,
     sidebar: true,
+    hero: false,
 };
 
 /// Errors and the 18+ badge, in every look.
@@ -162,6 +166,9 @@ pub struct Custom {
     /// the layout's first style.
     #[serde(default)]
     pub nav: String,
+    /// The featured titles slider on Home; unset is the layout's way (top bar: on, sidebar: off).
+    #[serde(default)]
+    pub hero: Option<bool>,
 }
 
 /// Text is white everywhere, so the colours behind it stay at most this bright (HSV value).
@@ -176,7 +183,7 @@ impl Custom {
     /// A look's colours, as the starting point of a new theme.
     pub fn of(name: &str, p: &Palette) -> Self {
         let layout = if p.sidebar { Look::Stremio } else { Look::Netflix };
-        Custom { name: name.to_owned(), layout, bg: p.bg, surface: p.surface, raised: p.raised, border: p.border, muted: p.muted, accent: p.accent, cta: p.cta, primary: p.primary, radius: p.radius, nav: String::new() }
+        Custom { name: name.to_owned(), layout, bg: p.bg, surface: p.surface, raised: p.raised, border: p.border, muted: p.muted, accent: p.accent, cta: p.cta, primary: p.primary, radius: p.radius, nav: String::new(), hero: None }
     }
 
     pub fn palette(&self) -> Palette {
@@ -197,7 +204,13 @@ impl Custom {
             radius: self.radius.clamp(0., 24.),
             top: base.top,
             sidebar: base.sidebar,
+            hero: self.hero(),
         }
+    }
+
+    /// Whether Home opens with the featured titles slider.
+    pub fn hero(&self) -> bool {
+        self.hero.unwrap_or(self.layout == Look::Netflix)
     }
 }
 
@@ -224,6 +237,7 @@ pub fn palette_for(id: &str, t: &Custom) -> Palette {
     match id {
         "netflix" => NETFLIX,
         "stremio" => STREMIO,
+        // A copy of a built-in may differ only in the slider; it keeps the built-in's exact colours.
         _ => t.palette(),
     }
 }
