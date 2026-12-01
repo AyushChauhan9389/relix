@@ -243,6 +243,37 @@ async fn find(http: &crate::net::Client, imdb: &str, kind: &str) -> Option<Found
     if kind == "series" { r.tv_results } else { r.movie_results }.into_iter().next()
 }
 
+#[derive(Deserialize)]
+struct Season {
+    #[serde(default)]
+    episodes: Vec<SeasonEpisode>,
+}
+
+#[derive(Deserialize)]
+struct SeasonEpisode {
+    episode_number: u32,
+    still_path: Option<String>,
+}
+
+/// One season's episode pictures by episode number, kept for the session (`None`: TMDB doesn't
+/// know the series or season).
+static STILLS: std::sync::Mutex<std::collections::BTreeMap<(String, u32), std::collections::HashMap<u32, String>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// A series season's episode pictures (stills) from TMDB, by episode number. Cinemeta's come from
+/// metahub, which forwards to these and doesn't know newer seasons ("not found").
+pub async fn episode_stills(http: &crate::net::Client, imdb: &str, season: u32) -> std::collections::HashMap<u32, String> {
+    let key = (imdb.to_owned(), season);
+    if let Some(known) = STILLS.lock().unwrap().get(&key) {
+        return known.clone();
+    }
+    let Some(found) = find(http, imdb, "series").await else { return Default::default() };
+    let Ok(s) = get::<Season>(http, format!("{API}/tv/{}/season/{season}", found.id)).await else { return Default::default() };
+    let stills: std::collections::HashMap<u32, String> =
+        s.episodes.into_iter().filter_map(|e| Some((e.episode_number, format!("https://image.tmdb.org/t/p/w300{}", e.still_path?)))).collect();
+    STILLS.lock().unwrap().insert(key, stills.clone());
+    stills
+}
+
 /// TMDB's lists for one seed: what its viewers also liked (weighted double) and what's similar.
 /// Animated titles come only from animated seeds: TMDB pads a superhero film's lists with cartoon
 /// spin-offs, which filled For You for people who had watched none.

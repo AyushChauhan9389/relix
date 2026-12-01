@@ -35,6 +35,8 @@ impl Component for Detail {
         use_page_scroller(page);
         let mut meta = use_state(|| None::<Meta>);
         let mut season = use_state(|| None::<u32>);
+        // TMDB's pictures for the season on screen, by episode (tmdb::episode_stills).
+        let mut stills = use_state(|| (None::<u32>, std::collections::HashMap::<u32, String>::new()));
         // The page's width: narrow windows stack the info above the panel instead of beside it.
         let page_w = use_state(|| 1440f32);
         // The movie itself, or the episode the user picked.
@@ -494,6 +496,23 @@ impl Component for Detail {
             seasons(&meta.videos).into_iter().map(|(n, eps)| (n, eps.into_iter().cloned().collect())).collect();
         let current_season = *season.read();
         let episodes = all_seasons.iter().find(|(n, _)| Some(*n) == current_season).map(|(_, e)| e.clone()).unwrap_or_default();
+        // Episodes whose picture comes from metahub (or has none) get TMDB's instead: the same
+        // pictures, and newer seasons too. Fetched once per season shown.
+        let wants_stills = crate::tmdb::enabled()
+            && meta.id.starts_with("tt")
+            && episodes.iter().any(|e| e.thumbnail.as_deref().is_none_or(|t| t.contains("metahub.space")));
+        if let Some(n) = current_season.filter(|n| wants_stills && stills.peek().0 != Some(*n)) {
+            stills.set((Some(n), Default::default()));
+            let (http, imdb) = (ctx.http.clone(), meta.id.clone());
+            spawn(async move {
+                let found = crate::tmdb::episode_stills(&http, &imdb, n).await;
+                // Only if that season is still the one shown.
+                if stills.peek().0 == Some(n) {
+                    stills.set((Some(n), found));
+                }
+            });
+        }
+        let stills_now = stills.read().1.clone();
         let picked = video.read().clone();
         let watched_now = watched.read().clone();
         let current = watch.read().clone();
@@ -634,7 +653,8 @@ impl Component for Detail {
                 .child(list(rect().width(Size::fill()).spacing(6.).children(episodes.iter().map(|ep| {
                     let id = ep.id.clone();
                     let progress = current.as_ref().filter(|w| w.video_id == ep.id && !w.up_next).map(WatchState::fraction);
-                    let row = episode_row(ep, watched_now.contains(&ep.id), progress);
+                    let still = ep.episode.and_then(|e| stills_now.get(&e)).filter(|_| ep.thumbnail.as_deref().is_none_or(|t| t.contains("metahub.space")));
+                    let row = episode_row(ep, still.map(String::as_str), watched_now.contains(&ep.id), progress);
                     Focusable::new(row, move |()| video.set(Some(id.clone()))).into_element()
                 }))))
                 .into()
@@ -846,16 +866,20 @@ fn info_column(
         })
 }
 
-fn episode_row(ep: &Video, watched: bool, progress: Option<f32>) -> Rect {
+/// One episode: its picture (`still` in place of the addon's when given) with how much was watched
+/// under it, then its number, title, date and summary.
+fn episode_row(ep: &Video, still: Option<&str>, watched: bool, progress: Option<f32>) -> Rect {
     let (w, h) = (128., 72.);
-    let thumb: Element = match ep.thumbnail.as_deref().and_then(crate::image_url) {
+    // No picture, or one that won't load: a blank of the same size, so the rows stay lined up.
+    let blank = move || rect().width(Size::px(w)).height(Size::px(h)).background(theme().placeholder);
+    let thumb: Element = match still.or(ep.thumbnail.as_deref()).and_then(crate::image_url) {
         Some(url) => ImageViewer::new(url)
             .width(Size::px(w))
             .height(Size::px(h))
             .loading_placeholder(Placeholder::new(Size::px(w), h))
-            .error_renderer(|_| rect().into())
+            .error_renderer(move |_| blank().into())
             .into(),
-        None => rect().width(Size::px(w)).height(Size::px(h)).background(theme().placeholder).into(),
+        None => blank().into(),
     };
     rect()
         .horizontal()
