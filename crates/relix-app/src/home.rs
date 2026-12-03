@@ -276,21 +276,43 @@ pub fn nav(active: Option<NavLink>, ctx: &Ctx, compact: bool) -> Rect {
         }
         Header::Islands => {
             let surface = theme().surface;
-            let island = || row().height(Size::fill()).padding(Gaps::new(0., 12., 0., 16.)).corner_radius(NAV_H / 2.).background((surface.0, surface.1, surface.2, 0.9)).border(Border::new().fill((255, 255, 255, 0.12)).width(1.));
-            bar.padding(Gaps::new(10., side, 6., side))
-                .child(island().child(Link::new(Route::Home).child(logo(40.))).child(rect().width(Size::px(12.))).child(links))
+            let island = || {
+                row()
+                    .height(Size::fill())
+                    .padding(Gaps::new(0., FLOAT_PAD, 0., FLOAT_PAD))
+                    .corner_radius(FLOAT_H / 2.)
+                    .background((surface.0, surface.1, surface.2, 0.92))
+                    .border(Border::new().fill((255, 255, 255, 0.1)).width(1.))
+                    .shadow(Shadow::new().y(6.).blur(18.).color((0, 0, 0, 0.3)))
+            };
+            float(bar, side)
+                .child(island().spacing(10.).child(float_logo()).child(links))
                 .child(space())
                 .child(island().child(tools))
         }
-        Header::Liquid => bar.padding(Gaps::new(10., side, 6., side)).child(
-            liquid_glass(row().width(Size::fill()).height(Size::fill()).padding(Gaps::new(0., 12., 0., 16.)), NAV_H / 2.)
-                .child(Link::new(Route::Home).child(logo(40.)))
+        Header::Liquid => float(bar, side).child(
+            liquid_glass(row().width(Size::fill()).height(Size::fill()).padding(Gaps::new(0., FLOAT_PAD, 0., FLOAT_PAD)), FLOAT_H / 2.)
+                .child(float_logo())
                 .child(space())
                 .child(links)
                 .child(space())
                 .child(tools),
         ),
     }
+}
+
+/// The floating top bars: how tall, and the room inside their rounded ends.
+const FLOAT_H: f32 = 54.;
+const FLOAT_PAD: f32 = 8.;
+
+/// A floating bar's strip: the bar sits under the window's top edge, lined up with the page.
+fn float(bar: Rect, side: f32) -> Rect {
+    bar.padding(Gaps::new(NAV_H - FLOAT_H - 2., side, 2., side))
+}
+
+/// The logo in a floating bar, smaller, with room around it inside the rounded end.
+fn float_logo() -> Link {
+    Link::new(Route::Home).child(rect().padding(Gaps::new(0., 4., 0., 6.)).child(logo(34.)))
 }
 
 /// Featured titles cross-fading every few seconds, Netflix billboard style.
@@ -659,10 +681,6 @@ impl Component for PosterRow {
                     // Over the row or any poster in it (enter/leave fire for the element itself only).
                     .on_pointer_over(move |_| hovered.set_if_modified(true))
                     .on_pointer_out(move |_| hovered.set_if_modified(false))
-                    // Back only once the row has moved on.
-                    .maybe(arrows && x < 0., |el| el.child(arrow(-1.)))
-                    // On only while there's more to the right.
-                    .maybe(arrows && len as f32 * (poster_w() + 8.) - 8. > Platform::get().current_window().root_size.peek().width - 2. * side() - x + 1., |el| el.child(arrow(1.)))
                     .child(row.wrap(
                     VirtualScrollView::new_with_data_controlled(
                         (metas, progress, row, loading, new, load_more),
@@ -695,7 +713,13 @@ impl Component for PosterRow {
                     .drag_scrolling(false)
                     .length(len)
                     .item_size(poster_w() + 8.),
-                )),
+                ))
+                    // After the posters, always: shown and hidden in front of them, they shifted the
+                    // row's children, and Freya rebuilt every poster (each fading in again: a flicker).
+                    // Back only once the row has moved on.
+                    .maybe(arrows && x < 0., |el| el.child(arrow(-1.)))
+                    // On only while there's more to the right.
+                    .maybe(arrows && len as f32 * (poster_w() + 8.) - 8. > Platform::get().current_window().root_size.peek().width - 2. * side() - x + 1., |el| el.child(arrow(1.)))
             )
     }
 }
