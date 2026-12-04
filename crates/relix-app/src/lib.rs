@@ -1249,8 +1249,13 @@ fn handle_key(ctx: &Ctx, registry: &Registry, mut nav_sheet: State<bool>, key: &
     // here aren't the profile being used (that would let it skip its PIN).
     if *ctx.locked.peek() {
         match *key {
-            #[cfg(target_os = "android")]
-            Key::Named(NamedKey::Escape) => android_to_background(),
+            // From a PIN back to the profiles; on the profiles, Android leaves the app.
+            Key::Named(NamedKey::Escape) => {
+                if !profiles::gate_back() {
+                    #[cfg(target_os = "android")]
+                    android_to_background();
+                }
+            }
             Key::Named(NamedKey::ArrowUp) => drop(registry.navigate(Dir::Up, false)),
             Key::Named(NamedKey::ArrowDown) => drop(registry.navigate(Dir::Down, false)),
             Key::Named(NamedKey::ArrowLeft) => drop(registry.navigate(Dir::Left, false)),

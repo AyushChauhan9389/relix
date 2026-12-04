@@ -227,6 +227,17 @@ impl Store {
     }
 
     /// Marks pushed records clean with their server seq, unless they changed again since being sent.
+    /// Empties a profile that was deleted here: each record becomes `null` and goes up with the
+    /// next sync, so the account's copy is emptied too (removals sync that way).
+    pub fn clear_profile(&self, id: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE records SET value = 'null', dirty = 1, updated = (SELECT coalesce(max(updated), 0) + 1 FROM records)
+             WHERE profile = ?1 AND value != 'null'",
+            params![id],
+        )?;
+        Ok(())
+    }
+
     /// Forgets a deleted profile's records on this device.
     pub fn forget_profile(&self, id: &str) -> Result<()> {
         self.db.execute("DELETE FROM records WHERE profile = ?1", params![id])?;
@@ -363,6 +374,11 @@ mod tests {
         assert_eq!(store.get::<u8>("pkid", "progress", "tt9").unwrap(), Some(1));
         assert_eq!(store.get::<u8>(&main, "progress", "tt9").unwrap(), None);
         assert_eq!(store.get::<u8>(&main, "progress", "tt8").unwrap(), Some(2));
+        // Deleted here: every record goes up empty, under the profile's kinds.
+        store.mark_pushed(&store.dirty().unwrap(), &[1, 2]).unwrap();
+        store.clear_profile("pkid").unwrap();
+        let up: Vec<(String, String)> = store.dirty().unwrap().iter().map(|r| (server_kind(&main, r), r.value.clone())).collect();
+        assert_eq!(up, [("p/pkid/library".to_owned(), "null".to_owned()), ("p/pkid/progress".to_owned(), "null".to_owned())]);
         store.forget_profile("pkid").unwrap();
         assert_eq!(store.get::<u8>("pkid", "progress", "tt9").unwrap(), None);
         assert_eq!(store.get::<u8>(&main, "progress", "tt8").unwrap(), Some(2));

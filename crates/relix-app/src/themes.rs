@@ -294,6 +294,8 @@ impl Component for Editor {
             .width(Size::fill())
             .padding(Gaps::new(4., 12., 14., 12.))
             .spacing(12.)
+            // Phones: the preview sits with the sliders, not at the top of a long page.
+            .maybe(phone, |el| el.child(preview(&t)))
             .child(slide("Colour", strip(&[(255, 0, 0), (255, 255, 0), (0, 255, 0), (0, 255, 255), (0, 0, 255), (255, 0, 255), (255, 0, 0)]), h / 3.6, move |x: f64| slid((x as f32 * 3.6, s, v))))
             .child(slide("Strength", strip(&[theme::hsv_to_rgb((h, 0., v)), theme::hsv_to_rgb((h, 1., v))]), s * 100., move |x: f64| slid((h, x as f32 / 100., v))))
             .child(slide(if dark { "Brightness (kept dark: text sits on this)" } else { "Brightness" }, strip(&[(0, 0, 0), theme::hsv_to_rgb((h, s, top))]), v / top * 100., move |x: f64| slid((h, s, x as f32 / 100. * top))))
@@ -415,8 +417,8 @@ impl Component for Editor {
                     .child(Focusable::new(button("Cancel", theme().secondary, (255, 255, 255)), |()| RouterContext::get().go_back()))
                     .maybe(!new, |el| el.child(Focusable::new(button("Delete", theme().secondary, theme::ERROR), move |()| on_delete.call(())))),
             );
-        let shown = rect().width(if phone { Size::fill() } else { Size::px(360.) }).spacing(8.).child(heading("PREVIEW")).child(preview(&t));
-        let both = if phone { rect().width(Size::fill()).spacing(16.).child(shown).child(controls) } else { rect().width(Size::fill()).horizontal().content(Content::Flex).spacing(32.).child(controls).child(shown) };
+        let shown = rect().width(Size::px(360.)).spacing(8.).child(heading("PREVIEW")).child(preview(&t));
+        let both = if phone { rect().width(Size::fill()).child(controls) } else { rect().width(Size::fill()).horizontal().content(Content::Flex).spacing(32.).child(controls).child(shown) };
         page.wrap(
             ScrollView::new_controlled(page.controller).scroll_with_arrows(false).drag_scrolling(false).child(
                 rect()

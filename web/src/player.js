@@ -32,9 +32,21 @@ export async function inspect(input) {
   const video = vt && (await vt.getCodecParameterString());
   const audio = at && (await at.getCodecParameterString());
   if (vt && !mse('video', video)) {
-    return { ok: false, reason: `This browser can't play ${video ?? 'this video'} (try Chrome or Edge, or open it in Relix)` };
+    // HEVC is the usual one: Chrome and Edge decode it with the graphics card, Firefox doesn't.
+    const hevc = /^(hvc1|hev1)/.test(video ?? '');
+    return {
+      ok: false,
+      reason: hevc
+        ? "This browser can't play HEVC (H.265) video. Chrome and Edge play it on most computers, or open it in the Relix app."
+        : `This browser can't play this video (${video ?? 'unknown format'}). Try Chrome or Edge, or open it in the Relix app.`,
+    };
   }
   let convertAudio = null;
+  if (at && !mse('audio', audio) && !(await at.canDecode())) {
+    // Nothing here decodes it (TrueHD has no decoder in the page): say so now, not after a silent start.
+    const name = at.codec === 'truehd' ? 'Dolby TrueHD' : (at.codec ?? audio);
+    return { ok: false, reason: `${name} audio doesn't play in the browser. Pick a stream with other audio, or open it in the Relix app.` };
+  }
   if (at && !mse('audio', audio)) {
     for (const codec of ['aac', 'opus']) {
       const mime = codec === 'aac' ? 'mp4a.40.2' : 'opus';

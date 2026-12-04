@@ -197,6 +197,17 @@ pub fn avatar(info: &Info, size: f32) -> Rect {
 const TRIES: u8 = 5;
 const REST: Duration = Duration::from_secs(30);
 
+thread_local! {
+    /// "Who's watching?" asking for a PIN: what Back does there (lib.rs handle_key).
+    static BACK: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Back (Esc, a gamepad's B, Android's Back) on "Who's watching?": from a PIN to the profiles.
+/// Whether it went somewhere.
+pub fn gate_back() -> bool {
+    BACK.with(|b| b.borrow().as_ref().map(|f| f()).is_some())
+}
+
 /// "Who's watching?": every profile; one with a PIN asks for it first. Shell shows it in place of
 /// the page while [`Ctx::locked`].
 #[derive(PartialEq)]
@@ -217,6 +228,19 @@ impl Component for Gate {
         let email = use_state(String::new);
         let mut note = use_state(|| None::<String>);
         let all = list(&ctx.store, &ctx.main);
+        // Set while a PIN is asked for, cleared on the profiles (and when the gate goes).
+        use_side_effect(move || {
+            let back: Option<Box<dyn Fn()>> = asking.read().is_some().then(|| {
+                Box::new(move || {
+                    let (mut asking, mut forgot, mut note) = (asking, forgot, note);
+                    asking.set(None);
+                    forgot.set(false);
+                    note.set(None);
+                }) as Box<dyn Fn()>
+            });
+            BACK.with(|b| *b.borrow_mut() = back);
+        });
+        use_drop(|| BACK.with(|b| *b.borrow_mut() = None));
 
         let enter = {
             let ctx = ctx.clone();
@@ -329,7 +353,7 @@ impl Component for Gate {
                     .cross_align(Alignment::Center)
                     .spacing(if phone { 20. } else { 36. })
                     .child(label().text("Who's watching?").font_size(if phone { 28. } else { 44. }).font_weight(FontWeight::BOLD))
-                    .children(all.chunks(if phone { 3 } else { 5 }).map(|row| rect().horizontal().spacing(if phone { 4. } else { 16. }).children(row.iter().map(tile)).into_element()))
+                    .child(rect().cross_align(Alignment::Center).spacing(if phone { 4. } else { 12. }).children(all.chunks(if phone { 3 } else { 5 }).map(|row| rect().horizontal().spacing(if phone { 4. } else { 16. }).children(row.iter().map(tile)).into_element())))
             }
             Some((_, info)) => {
                 let filled = typed.read().len();
@@ -497,7 +521,7 @@ impl Component for Manage {
                     return sure.set(true);
                 }
                 save(&del_ctx.store, &del_ctx.main, &del_id, None);
-                if let Err(e) = del_ctx.store.forget_profile(&del_id) {
+                if let Err(e) = del_ctx.store.clear_profile(&del_id) {
                     crate::log!("deleting profile: {e}");
                 }
                 changed_del();

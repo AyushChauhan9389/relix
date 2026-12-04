@@ -18,6 +18,6 @@ Rejected: addons per profile (Stremio's choice, per third-party reports). A hous
 
 - The PIN is a 4-digit code hashed with the profile's id. It keeps people out of each other's profiles in the app; it is not protection against someone with the device's files or the account's password. A PIN needs a signed-in account, because the account's password is how a forgotten PIN is reset.
 - Only the main profile manages profiles, signs in and out, and deletes the account. A profile without "can manage addons" sees the Addons page without its controls.
-- A deleted profile's records stay on the server under their prefixed kinds (nothing reads them). shortcut: clear them when someone asks for it.
+- Deleting a profile empties its records (each becomes `null` and syncs up), so the account keeps nothing of it; other devices forget its records when they see it deleted.
 - Switching profiles rebuilds the app's state from scratch (the session is keyed by the profile), so nothing of one profile can show in another.
 - Kids profiles (content filtering by age rating) are not part of this.
