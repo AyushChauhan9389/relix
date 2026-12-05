@@ -531,7 +531,12 @@ impl Component for Detail {
                 .cloned();
             let started = current.as_ref().is_some_and(|w| w.position > 0. || w.up_next);
             let label = match &target {
-                Some(v) => format!("{} {}", if started { "Resume" } else { "Play" }, short_label(v)),
+                // The episode's number only: with its title the button ran under the episodes panel.
+                Some(v) => format!(
+                    "{} {}",
+                    if started { "Resume" } else { "Play" },
+                    v.season.zip(v.episode).map_or_else(|| short_label(v), |(s, e)| format!("S{s}:E{e}"))
+                ),
                 None => "Play".into(),
             };
             (label, Box::new(move |()| {
@@ -720,7 +725,7 @@ impl Component for Detail {
 fn season_switcher(all: &[(u32, Vec<Video>)], current: Option<u32>, mut season: State<Option<u32>>) -> Rect {
     let i = all.iter().position(|(n, _)| Some(*n) == current).unwrap_or(0);
     let name = |n: u32| if n == 0 { "Specials".to_owned() } else { format!("Season {n}") };
-    let step = |to: Option<u32>, glyph: &'static str| {
+    let step = |to: Option<u32>, left: bool| {
         let enabled = to.is_some();
         Focusable {
             radius: 18.,
@@ -732,7 +737,7 @@ fn season_switcher(all: &[(u32, Vec<Video>)], current: Option<u32>, mut season: 
                     .center()
                     .background(theme().raised)
                     .opacity(if enabled { 1. } else { 0.35 })
-                    .child(label().text(glyph).font_size(20.)),
+                    .child(crate::home::chevron(left, 18., Color::WHITE)),
                 move |()| {
                     if to.is_some() {
                         season.set(to);
@@ -747,7 +752,7 @@ fn season_switcher(all: &[(u32, Vec<Video>)], current: Option<u32>, mut season: 
         .width(Size::fill())
         .cross_align(Alignment::Center)
         .spacing(10.)
-        .child(step(i.checked_sub(1).map(|p| all[p].0), "‹"))
+        .child(step(i.checked_sub(1).map(|p| all[p].0), true))
         .child(
             label()
                 .width(Size::flex(1.))
@@ -756,7 +761,7 @@ fn season_switcher(all: &[(u32, Vec<Video>)], current: Option<u32>, mut season: 
                 .font_size(18.)
                 .font_weight(FontWeight::BOLD),
         )
-        .child(step(all.get(i + 1).map(|(n, _)| *n), "›"))
+        .child(step(all.get(i + 1).map(|(n, _)| *n), false))
 }
 
 /// "S1:E2 Cat's in the Bag..." for an episode, its title otherwise.

@@ -645,7 +645,8 @@ impl Component for PosterRow {
         };
         let arrow = |dir: f32| {
             let pos = if dir < 0. { Position::new_absolute().left(0.).top(0.) } else { Position::new_absolute().right(0.).top(0.) };
-            let (from, to) = if dir < 0. { ((0, 0, 0, 0.75), (0, 0, 0, 0.)) } else { ((0, 0, 0, 0.), (0, 0, 0, 0.75)) };
+            // Darkest at the row's edge, clear towards the posters (angle 270 runs left to right).
+            let (from, to) = if dir < 0. { ((0, 0, 0, 0.8), (0, 0, 0, 0.)) } else { ((0, 0, 0, 0.), (0, 0, 0, 0.8)) };
             rect()
                 .position(pos)
                 // Over the posters (which lift themselves when hovered), under the top bar.
@@ -653,9 +654,9 @@ impl Component for PosterRow {
                 .width(Size::px(52.))
                 .height(Size::px(poster_h()))
                 .center()
-                .background(LinearGradient::new().angle(90.).stop((from, 0.)).stop((to, 100.)))
+                .background(LinearGradient::new().angle(270.).stop((from, 0.)).stop((to, 100.)))
                 .on_press(step(dir))
-                .child(label().text(if dir < 0. { "‹" } else { "›" }).font_size(44.).color((255, 255, 255)))
+                .child(chevron(dir < 0., 34., Color::WHITE))
         };
         let arrows = !phone() && *hovered.read() && !self.row.loading;
         let loading = self.row.loading;
@@ -711,6 +712,8 @@ impl Component for PosterRow {
                     .direction(Direction::Horizontal)
                     .scroll_with_arrows(false)
                     .drag_scrolling(false)
+                    // Rows move by their arrows; a scrollbar only covered the progress bars.
+                    .show_scrollbar(false)
                     .length(len)
                     .item_size(poster_w() + 8.),
                 ))
@@ -1214,6 +1217,13 @@ pub struct ProfileButton {
 impl Component for ProfileButton {
     fn render(&self) -> impl IntoElement {
         let mut open = use_state(|| false);
+        // Going to another page (a link elsewhere, Back) closes the menu.
+        let route = RouterContext::get().current::<Route>();
+        let mut seen = use_state(|| route.clone());
+        if *seen.peek() != route {
+            seen.set(route);
+            open.set(false);
+        }
         let ctx = use_consume::<Ctx>();
         let me = ctx.me.read().clone();
         // Worth offering once there's another profile to go to, or a PIN to lock this one behind.
@@ -1221,7 +1231,8 @@ impl Component for ProfileButton {
         let (rail, size) = (self.rail, if self.rail { 44. } else { 38. });
         let side = side_style(&ctx);
         let margin = if side.floating { SIDE_MARGIN } else { 0. };
-        let left = (sidebar_w(&ctx) - size) / 2.;
+        let rail_w = sidebar_w(&ctx);
+        let left = (rail_w - size) / 2.;
         // `to`: the page it opens; none is Switch profile.
         let entry = move |icon: &'static str, text: &'static str, to: Option<Route>| Focusable {
             radius: 8.,
@@ -1283,10 +1294,20 @@ impl Component for ProfileButton {
             .position(Position::new_absolute().left(left).bottom(16. + margin + if side.dock { 0. } else { 4. }))
             .layer(Layer::OverlayLevel(2))
             .spacing(8.)
-            .maybe(*open.read(), |el| el.child(menu))
+            // Beside the sidebar, over the page: inside it, the panel's glass covered half of it.
+            .maybe(*open.read(), |el| {
+                el.child(rect().position(Position::new_absolute().left(rail_w - left + 8.).bottom(0.)).layer(Layer::OverlayLevel(3)).child(menu))
+            })
             .maybe(crate::downloads::supported(), |el| el.child(DownloadsButton { size }))
             .child(button)
     }
+}
+
+/// A chevron pointing left or right, drawn: the ‹ › glyphs sit off-centre in a round button.
+pub fn chevron(left: bool, size: f32, colour: impl Into<Color>) -> SvgViewer {
+    const LEFT: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>"#;
+    const RIGHT: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>"#;
+    SvgViewer::new(if left { LEFT } else { RIGHT }.as_bytes()).width(Size::px(size)).height(Size::px(size)).stroke(colour)
 }
 
 const ICON_MENU: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>"#;
