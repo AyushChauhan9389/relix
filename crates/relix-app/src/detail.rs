@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use freya::prelude::*;
 use freya::router::*;
@@ -62,7 +64,7 @@ impl Component for Detail {
         // The title's details couldn't be loaded from any addon.
         let mut load_failed = use_state(|| false);
         let (store, profile) = (ctx.store.clone(), ctx.profile());
-        let mut watch = use_state(|| store.get::<WatchState>(&profile, "progress", &self.id).ok().flatten());
+        let watch = use_state(|| store.get::<WatchState>(&profile, "progress", &self.id).ok().flatten());
         let mut watched = use_state(|| {
             let prefix = format!("{}:", self.id);
             store.list::<bool>(&profile, "watched").unwrap_or_default().into_iter()
@@ -101,10 +103,13 @@ impl Component for Detail {
                     let mut playing = ctx.player;
                     let mut session = ctx.play_session;
                     session.set(1);
+                    // The video playing and its stream, for the task below that saves progress. The
+                    // page may be gone while this runs, so nothing here counts on the page's state.
+                    let current = Rc::new(RefCell::new((first_vid.clone(), first.url.clone())));
                     // Requests from the player's controls that Relix handles (fullscreen, Esc).
                     let (to_app, mut from_player) = tokio::sync::mpsc::unbounded_channel();
                     spawn_in_window({
-                        let (ctx, title, me) = (ctx.clone(), preview(&m), me.clone());
+                        let (ctx, title, me, current) = (ctx.clone(), preview(&m), me.clone(), current.clone());
                         async move {
                             let mut status = ctx.player_status;
                             // Saved every 5s while playing (sent to the server every 30s), so closing
@@ -114,15 +119,14 @@ impl Component for Detail {
                                 let p = Progress { position: s.position, duration: s.duration };
                                 if s.loaded && p.position > 0. && !is_finished(p) && saved_at.elapsed().as_secs() >= 5 {
                                     saved_at = std::time::Instant::now();
-                                    if let Some(vid) = video.peek().clone() {
-                                        let mut state = record_playback(title.clone(), &vid, p, None, now());
-                                        state.stream_url = watch.peek().as_ref().and_then(|w| w.stream_url.clone());
-                                        if let Err(e) = ctx.store.put(&me, "progress", &title.id, &state) {
-                                            crate::log!("saving progress: {e}");
-                                        } else if synced_at.elapsed().as_secs() >= 30 {
-                                            synced_at = std::time::Instant::now();
-                                            ctx.sync_soon();
-                                        }
+                                    let (vid, url) = current.borrow().clone();
+                                    let mut state = record_playback(title.clone(), &vid, p, None, now());
+                                    state.stream_url = Some(url);
+                                    if let Err(e) = ctx.store.put(&me, "progress", &title.id, &state) {
+                                        crate::log!("saving progress: {e}");
+                                    } else if synced_at.elapsed().as_secs() >= 30 {
+                                        synced_at = std::time::Instant::now();
+                                        ctx.sync_soon();
                                     }
                                 }
                                 status.set(s);
@@ -143,14 +147,17 @@ impl Component for Detail {
                                 crate::log!("saving preferred stream: {e}");
                             }
                         }
-                        let start = watch.peek().as_ref().map(|w| w.resume_at(&vid)).unwrap_or(0.);
+                        *current.borrow_mut() = (vid.clone(), req.url.clone());
+                        // Where it stopped last time, from what's saved (the page shows the same).
+                        let last = ctx.store.get::<WatchState>(&me, "progress", &m.id).ok().flatten();
+                        let start = last.as_ref().map(|w| w.resume_at(&vid)).unwrap_or(0.);
                         // Marked as watching the moment Play is pressed, before the stream even opens.
-                        let duration = watch.peek().as_ref().filter(|w| w.video_id == vid).map_or(0., |w| w.duration);
+                        let duration = last.as_ref().filter(|w| w.video_id == vid).map_or(0., |w| w.duration);
                         let mut state = record_playback(preview(&m), &vid, Progress { position: start, duration }, None, now());
                         state.stream_url = Some(req.url.clone());
                         match ctx.store.put(&me, "progress", &m.id, &state) {
                             Ok(()) => {
-                                watch.set(Some(state));
+                                put(watch, Some(state));
                                 ctx.refresh_local_rows();
                                 ctx.sync_soon();
                             }
@@ -209,9 +216,9 @@ impl Component for Detail {
 
                         match rx.await {
                             // Loading failed (-13), nothing playable (-16) or an unknown format (-17).
-                            Ok(Err(libmpv2::Error::Raw(-13 | -16 | -17))) => return play_error.set(Some(DEAD.into())),
+                            Ok(Err(libmpv2::Error::Raw(-13 | -16 | -17))) => return put(play_error, Some(DEAD.into())),
                             Ok(Ok(played)) => played,
-                            Ok(Err(e)) => return play_error.set(Some(format!("The player failed to start: {e}"))),
+                            Ok(Err(e)) => return put(play_error, Some(format!("The player failed to start: {e}"))),
                             Err(_) => return,
                         }
                         };
@@ -228,7 +235,9 @@ impl Component for Detail {
                         state.stream_url = Some(req.url.clone());
                         let saved = ctx.store.put(&me, "progress", &m.id, &state).and_then(|()| {
                             if finished {
-                                watched.write().insert(vid.clone());
+                                if let Some(mut watched) = watched.try_write() {
+                                    watched.insert(vid.clone());
+                                }
                                 ctx.store.put(&me, "watched", &vid, &true)?;
                             }
                             Ok(())
@@ -236,27 +245,26 @@ impl Component for Detail {
                         if let Err(e) = saved {
                             crate::log!("saving progress: {e}");
                         }
-                        watch.set(Some(state));
+                        put(watch, Some(state));
                         ctx.refresh_local_rows();
                         ctx.sync_soon();
 
                         if ended == Some(Ended::Failed) {
-                            return play_error.set(Some(DEAD.into()));
+                            return put(play_error, Some(DEAD.into()));
                         }
                         if let Some(Ended::TooSlow(speed)) = ended {
-                            let found = (streams_for.peek().as_deref() == Some(vid.as_str()))
-                                .then(|| smaller_stream(&streams.peek(), &req.url, p.duration, speed))
-                                .flatten();
-                            let Some(smaller) = found else { return play_error.set(Some(NO_SMALLER.into())) };
+                            let loaded = streams_for.try_peek().is_some_and(|f| f.as_deref() == Some(vid.as_str()));
+                            let found = streams.try_peek().filter(|_| loaded).and_then(|s| smaller_stream(&s, &req.url, p.duration, speed));
+                            let Some(smaller) = found else { return put(play_error, Some(NO_SMALLER.into())) };
                             req = smaller;
                             continue;
                         }
                         // Closing the player during the credits still counts as watched, but stays closed.
                         let Some(next_id) = next.filter(|_| finished && ended != Some(Ended::Stopped)) else { return };
                         if let Some(v) = m.videos.iter().find(|v| v.id == next_id) {
-                            season.set(v.season);
+                            put(season, v.season);
                         }
-                        video.set(Some(next_id.clone()));
+                        put(video, Some(next_id.clone()));
                         if crate::downloads::done(&ctx, &next_id).is_some() {
                             vid = next_id;
                             continue;
@@ -275,7 +283,7 @@ impl Component for Detail {
                     playing.set(None);
                     let mut now = ctx.now_playing;
                     now.set(None);
-                    starting.set(false);
+                    put(starting, false);
                     // A phone turns back to portrait now; the page keeps its layout key until it has.
                     session.set(2);
                     crate::net::sleep(std::time::Duration::from_millis(1500)).await;
@@ -1175,6 +1183,15 @@ fn stream_card(stream: Stream, addon: usize, play: EventHandler<Play>, download:
 
 /// A down arrow into a tray: "Download".
 pub const ICON_DOWNLOAD: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>"#;
+
+/// Sets a page's state from its playback task, which runs on after the page is gone (Back was
+/// pressed under the player, a profile switch): then there is no page left to tell. A plain `set`
+/// on a dropped state panics, and that closed Relix in the middle of a film.
+fn put<T: 'static>(mut state: State<T>, value: T) {
+    if let Some(mut state) = state.try_write() {
+        *state = value;
+    }
+}
 
 /// For "Switch to a smaller version": the largest stream, from any addon, smaller than the one
 /// playing and whose bitrate fits 3/4 of the measured download speed (bytes/s). Streams whose

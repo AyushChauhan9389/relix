@@ -466,6 +466,9 @@ impl Component for Focusable {
         let focus = use_focus(id);
         let registry = use_consume::<Registry>();
         let in_player = use_try_consume::<InPlayer>().is_some();
+        // The player's on/off switch: the page under it keeps its focus, and Enter there would
+        // press it (its Back button took the page away while its film played).
+        let player = use_try_consume::<crate::Ctx>().map(|ctx| ctx.player);
         let (primary, rail) = (self.primary, self.rail);
         use_drop({
             let registry = registry.clone();
@@ -526,6 +529,9 @@ impl Component for Focusable {
                 if let (PressEventData::Touch(t), Some(from)) = (e.data(), down.get())
                     && is_drag(from, t.global_location)
                 {
+                    return;
+                }
+                if !in_player && player.is_some_and(|p| p.peek().is_some()) {
                     return;
                 }
                 on_press.call(())

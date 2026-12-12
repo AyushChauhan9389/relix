@@ -67,6 +67,8 @@ struct Gl {
     target: Option<((i32, i32), Surface)>,
     /// The target holds a frame drawn at its current size.
     drawn: bool,
+    /// OpenGL runs on the CPU here (no working GPU driver): the video is rendered smaller.
+    software: bool,
 }
 
 impl VideoRenderer {
@@ -98,13 +100,14 @@ impl VideoRenderer {
             // 4K took 21 cores with it, 1 with mpv's "fast" profile (measured on llvmpipe).
             let renderer = gl_renderer();
             crate::log!("player: GPU {renderer}");
-            if is_software(&renderer) {
+            let software = is_software(&renderer);
+            if software {
                 crate::log!("player: software rendering; using lighter rendering");
                 if let Err(e) = self.mpv().command("apply-profile", &["fast"]) {
                     crate::log!("player: lighter rendering: {e}");
                 }
             }
-            *gl = Some(Gl { ctx, target: None, drawn: false });
+            *gl = Some(Gl { ctx, target: None, drawn: false, software });
             // If the player stopped waiting (the window didn't draw in time) the file plays without
             // video; this brings it back. Only once a file is open (before, mpv just logs an error).
             if self.mpv().get_property::<String>("path").is_ok() {
@@ -115,6 +118,7 @@ impl VideoRenderer {
             }
         }
         let gl = gl.as_mut()?;
+        let size = if gl.software { software_size(size) } else { size };
         if gl.target.as_ref().is_none_or(|(s, _)| *s != size) {
             let info = ImageInfo::new_n32_premul(size, None);
             let mut surface = gpu::surfaces::render_target(dctx, Budgeted::Yes, &info, None, SurfaceOrigin::BottomLeft, None, false, None)?;
@@ -156,6 +160,17 @@ static LAST_FRAME: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mut
 /// frames mpv drops meanwhile say nothing about the GPU. True before any frame (windowless play).
 pub fn drawing() -> bool {
     LAST_FRAME.lock().unwrap().is_none_or(|t| t.elapsed() < std::time::Duration::from_millis(500))
+}
+
+/// The size the video is rendered at on software OpenGL, where every pixel is CPU work: at most
+/// 720 lines, stretched to its area when drawn. Full screen at 1080p that took a quarter off the
+/// CPU time (2.1 cores to 1.6, measured on llvmpipe), more on bigger screens, for a softer picture.
+fn software_size(size: (i32, i32)) -> (i32, i32) {
+    const LINES: i32 = 720;
+    if size.1 <= LINES {
+        return size;
+    }
+    ((size.0 as i64 * LINES as i64 / size.1 as i64).max(1) as i32, LINES)
 }
 
 fn gl_renderer() -> String {
@@ -343,13 +358,22 @@ impl ElementExt for VideoElement {
         let Some(mut dctx) = context.canvas.direct_context() else { return };
         if let Some(image) = self.renderer.frame(&mut dctx, size) {
             let rect = SkRect::new(area.min_x(), area.min_y(), area.max_x(), area.max_y());
-            context.canvas.draw_image_rect(&image, None, rect, &Paint::default());
+            // Smoothed: on software OpenGL the frame is smaller than its area (`software_size`).
+            let smooth = skia_safe::SamplingOptions::new(skia_safe::FilterMode::Linear, skia_safe::MipmapMode::None);
+            context.canvas.draw_image_rect_with_sampling_options(&image, None, rect, smooth, &Paint::default());
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn software_opengl_renders_at_most_720_lines() {
+        assert_eq!(super::software_size((1440, 900)), (1152, 720));
+        assert_eq!(super::software_size((3840, 2160)), (1280, 720));
+        assert_eq!(super::software_size((1280, 720)), (1280, 720), "small windows stay as they are");
+    }
+
     #[test]
     fn spots_software_opengl() {
         for r in ["llvmpipe (LLVM 20.1.2, 256 bits)", "GDI Generic", "Microsoft Basic Render Driver", "Google SwiftShader"] {
