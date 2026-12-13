@@ -198,6 +198,8 @@ impl Component for NavItem {
         let face = match self.mark {
             Mark::Bold => face,
             Mark::Chip => patch().maybe(self.active, |el| el.background(theme().raised)).child(face),
+            // The Liquid Glass theme: a lens of the kit's clear glass on the page in view.
+            Mark::Lens if self.active && crate::glass::on() => rect().child(crate::glass::wrap(patch().child(face), crate::glass::Kind::Clear, 16.)),
             Mark::Lens => patch()
                 .maybe(self.active, |el| el.background((255, 255, 255, 0.16)).border(Border::new().fill((255, 255, 255, 0.25)).width(1.)).shadow(Shadow::new().inset().y(1.).color((255, 255, 255, 0.3))))
                 .child(face),
@@ -247,14 +249,16 @@ pub fn nav(active: Option<NavLink>, ctx: &Ctx, compact: bool) -> Rect {
     let tool = move |which: NavLink, text: &'static str, svg: &'static str, to: Route| NavItem { text, to, active: active == Some(which), icon: Some(svg), mark: Mark::Bold };
     let side = if compact { 20. } else { 48. };
     let gap = if mark == Mark::Bold { if compact { 14. } else { 28. } } else { 4. };
-    let links = rect()
-        .horizontal()
-        .cross_align(Alignment::Center)
-        .spacing(gap)
-        .child(link(NavLink::Home, "Home", Route::Home))
-        .child(link(NavLink::Series, "Series", Route::Browse { kind: "series".into() }))
-        .child(link(NavLink::Movies, "Movies", Route::Browse { kind: "movie".into() }))
-        .child(link(NavLink::Friends, "Friends", Route::Friends));
+    let pages = [(NavLink::Home, "Home", Route::Home), (NavLink::Series, "Series", Route::Browse { kind: "series".into() }), (NavLink::Movies, "Movies", Route::Browse { kind: "movie".into() }), (NavLink::Friends, "Friends", Route::Friends)];
+    // The Liquid Glass theme: the kit's segmented control, its lens of glass sliding to the page
+    // picked. Not on Android: a TV remote's arrows move between Relix's own links (focus.rs).
+    let links: Element = if crate::glass::on() && style == Header::Liquid && !cfg!(target_os = "android") {
+        let routes: Vec<Route> = pages.iter().map(|(.., to)| to.clone()).collect();
+        let on_select = EventHandler::new(move |i: usize| drop(RouterContext::get().push(routes[i].clone())));
+        crate::glass::tabs(&pages.clone().map(|(_, text, _)| text), pages.iter().position(|(which, ..)| active == Some(*which)), on_select)
+    } else {
+        rect().horizontal().cross_align(Alignment::Center).spacing(gap).children(pages.map(|(which, text, to)| link(which, text, to).into_element())).into()
+    };
     let tools = rect()
         .horizontal()
         .cross_align(Alignment::Center)
@@ -568,9 +572,14 @@ pub fn chip(text: String, active: bool) -> Rect {
         .main_align(Alignment::Center)
         .horizontal()
         .padding(Gaps::new(6., 0., 6., 0.))
-        .corner_radius(16.)
-        .background(if active { (255, 255, 255) } else { theme().raised })
         .child(label().text(text).font_size(14.).color(if active { (0, 0, 0) } else { (230, 230, 230) }))
+        .map(Some(if active { (255, 255, 255) } else { theme().raised }), |el, bg| {
+            // The Liquid Glass theme: the kit's tinted glass, in the chip's colour.
+            if crate::glass::on() {
+                return rect().child(crate::glass::wrap(el, crate::glass::Kind::Chip(bg), 16.));
+            }
+            el.corner_radius(16.).background(bg)
+        })
 }
 
 fn dots(len: usize, current: usize) -> Rect {
@@ -1006,8 +1015,6 @@ pub fn top_bar(ctx: &Ctx) -> Rect {
                     .horizontal()
                     .cross_align(Alignment::Center)
                     .spacing(10.)
-                    .corner_radius(8.)
-                    .background(theme().surface)
                     .child(
                         SvgViewer::new(ICON_SEARCH.as_bytes())
                             .width(Size::px(18.))
@@ -1019,7 +1026,14 @@ pub fn top_bar(ctx: &Ctx) -> Rect {
                             .text("Search movies & series")
                             .font_size(14.)
                             .color(theme().muted),
-                    ),
+                    )
+                    .map(Some(()), |el, ()| {
+                        // The Liquid Glass theme: a capsule of the kit's card glass.
+                        if crate::glass::on() {
+                            return rect().child(crate::glass::wrap(el, crate::glass::Kind::Panel, 20.));
+                        }
+                        el.corner_radius(8.).background(theme().surface)
+                    }),
                 |()| drop(RouterContext::get().push(Route::Search)),
             )
         })
@@ -1498,6 +1512,7 @@ impl Component for SideItem {
         };
         let face = match mark {
             SideMark::Pill => face.corner_radius(12.).maybe(on, |el| el.background(theme().raised)),
+            SideMark::Lens if on && crate::glass::on() => rect().child(crate::glass::wrap(face, crate::glass::Kind::Clear, 14.)),
             SideMark::Lens => face.corner_radius(14.).maybe(on, |el| el.background((255, 255, 255, 0.16)).border(Border::new().fill((255, 255, 255, 0.25)).width(1.)).shadow(Shadow::new().inset().y(1.).color((255, 255, 255, 0.3)))),
             // A 3px accent bar against its left edge.
             SideMark::Bar => rect().horizontal().cross_align(Alignment::Center).child(rect().width(Size::px(3.)).height(Size::px(28.)).corner_radius(2.).background(if on { accent } else { Color::TRANSPARENT })).child(face),
