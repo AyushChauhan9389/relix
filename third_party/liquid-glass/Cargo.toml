@@ -1,0 +1,15 @@
+# Liquid glass for Freya (github.com/AyushChauhan9389/liquid-glass-freya, MIT), a native port of the
+# Liquid Glass UI kit. Kept here as it is there (`src` and `LICENSE`, copied at dcc894c), so Relix
+# builds without reaching a second repository; it isn't a workspace member (root Cargo.toml).
+[package]
+name = "liquid-glass"
+version = "0.1.0"
+edition = "2024"
+description = "Liquid glass components for Freya, drawn natively with a Skia backdrop shader"
+license = "MIT"
+
+[dependencies]
+# Relix's Freya, with the features Relix picks for each platform (desktop, Android, web).
+freya = { version = "=0.5.2", default-features = false }
+freya-core = "=0.5.2"
+skia-safe = { package = "freya-skia-safe", version = "=0.104.0" }

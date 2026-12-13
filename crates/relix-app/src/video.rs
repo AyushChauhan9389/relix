@@ -158,7 +158,7 @@ pub fn drawing() -> bool {
     LAST_FRAME.lock().unwrap().is_none_or(|t| t.elapsed() < std::time::Duration::from_millis(500))
 }
 
-fn gl_renderer() -> String {
+pub(crate) fn gl_renderer() -> String {
     const GL_RENDERER: u32 = 0x1F01;
     let get = gl_proc(&(), "glGetString");
     if get.is_null() {
@@ -170,7 +170,7 @@ fn gl_renderer() -> String {
 }
 
 /// Software OpenGL: Mesa's llvmpipe and softpipe, Windows' fallback, and Google's SwiftShader.
-fn is_software(renderer: &str) -> bool {
+pub(crate) fn is_software(renderer: &str) -> bool {
     let r = renderer.to_lowercase();
     ["llvmpipe", "softpipe", "swiftshader", "gdi generic", "basic render", "software rasterizer"].iter().any(|s| r.contains(s))
 }

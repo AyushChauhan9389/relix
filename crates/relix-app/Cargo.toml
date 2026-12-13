@@ -23,6 +23,8 @@ discord-rich-presence = "1.1.0"
 freya = { version = "=0.5.2", features = ["remote-asset", "sdk-tokio", "router", "metrics"] }
 freya-skia-safe = { version = "=0.104.0", features = ["gl"] }
 gilrs = "0.11.2"
+# The Liquid Glass theme's glass (glass.rs).
+liquid-glass = { path = "../../third_party/liquid-glass" }
 libmpv2 = { version = "6", default-features = false, features = ["render"] }
 # Only to pick its crypto provider at start (lib.rs tls_provider).
 rustls = { version = "0.23", default-features = false, features = ["ring"] }

@@ -149,9 +149,14 @@ enum Mark {
     Lens,
 }
 
-/// Liquid glass: what's behind blurred, a faint white tint, light catching the top edge and a
-/// shadow underneath, so the bar reads as a thick piece of glass floating over the page.
-fn liquid_glass(el: Rect, radius: f32) -> Rect {
+/// Liquid glass, around a finished bar: what's behind blurred, a faint white tint, light catching
+/// the top edge and a shadow underneath, so the bar reads as a thick piece of glass floating over
+/// the page.
+fn liquid_glass(el: Rect, radius: f32) -> Element {
+    // The Liquid Glass theme has the real thing: glass that bends the page behind it.
+    if crate::glass::on() {
+        return crate::glass::wrap(el, crate::glass::Kind::Bar, radius);
+    }
     el.corner_radius(radius)
         .backdrop_blur(24.)
         // A smoky body, so white links stay readable over bright artwork.
@@ -161,6 +166,7 @@ fn liquid_glass(el: Rect, radius: f32) -> Rect {
         .shadow(Shadow::new().inset().y(1.).color((255, 255, 255, 0.4)))
         .shadow(Shadow::new().inset().y(10.).blur(18.).color((255, 255, 255, 0.07)))
         .shadow(Shadow::new().y(10.).blur(30.).color((0, 0, 0, 0.4)))
+        .into()
 }
 
 /// A nav link whose colour eases on hover: its text, or its icon for the tools.
@@ -290,14 +296,10 @@ pub fn nav(active: Option<NavLink>, ctx: &Ctx, compact: bool) -> Rect {
                 .child(space())
                 .child(island().child(tools))
         }
-        Header::Liquid => float(bar, side).child(
-            liquid_glass(row().width(Size::fill()).height(Size::fill()).padding(Gaps::new(0., FLOAT_PAD, 0., FLOAT_PAD)), FLOAT_H / 2.)
-                .child(float_logo())
-                .child(space())
-                .child(links)
-                .child(space())
-                .child(tools),
-        ),
+        Header::Liquid => float(bar, side).child(liquid_glass(
+            row().width(Size::fill()).height(Size::fill()).padding(Gaps::new(0., FLOAT_PAD, 0., FLOAT_PAD)).child(float_logo()).child(space()).child(links).child(space()).child(tools),
+            FLOAT_H / 2.,
+        )),
     }
 }
 
@@ -527,10 +529,19 @@ pub fn button_owned(text: String, bg: impl Into<Color>, fg: impl Into<Color>) ->
         .cross_align(Alignment::Center)
         .spacing(10.)
         .padding(if phone() { Gaps::new(9., 18., 9., 18.) } else { Gaps::new(10., 24., 10., 24.) })
-        .corner_radius(theme().radius.min(8.))
-        .background(bg.into())
         // One line: squeezed into a wrapping row's last gap, a label broke into a word per line.
         .child(label().text(text).font_size(if phone() { 16. } else { 18. }).font_weight(FontWeight::BOLD).color(fg.into()).max_lines(1))
+        .map(Some(bg.into()), button_face)
+}
+
+/// A finished button's face: the theme's corners and `bg`, or in the Liquid Glass theme a pill of
+/// glass (clear for the grey buttons, in `bg`'s colour for the others).
+fn button_face(el: Rect, bg: Color) -> Rect {
+    if crate::glass::on() {
+        // Still a `Rect` for whoever lays the button out: the glass is the one thing in it.
+        return rect().child(crate::glass::wrap(el, crate::glass::Kind::button(bg), 22.));
+    }
+    el.corner_radius(theme().radius.min(8.)).background(bg)
 }
 
 /// The Play button: a drawn triangle (font glyphs render lopsided) and the look's Play colours.
@@ -542,10 +553,9 @@ pub fn play_button(text: String) -> Rect {
         .cross_align(Alignment::Center)
         .spacing(10.)
         .padding(if phone() { Gaps::new(9., 20., 9., 16.) } else { Gaps::new(10., 26., 10., 20.) })
-        .corner_radius(theme().radius.min(8.))
-        .background(bg)
         .child(SvgViewer::new(TRIANGLE.as_bytes()).width(Size::px(20.)).height(Size::px(20.)).fill(fg))
         .child(label().text(text).font_size(if phone() { 16. } else { 18. }).font_weight(FontWeight::BOLD).color(fg))
+        .map(Some(bg.into()), button_face)
 }
 
 pub fn chip(text: String, active: bool) -> Rect {
@@ -1132,7 +1142,8 @@ pub fn sidebar(active: Option<NavLink>, ctx: &Ctx) -> Rect {
         SideBehind::Line => panel.background(theme().bg).border(line(theme().border.into())),
         SideBehind::Card if s.floating => panel.background(surface).border(Border::new().fill((255, 255, 255, 0.08)).width(1.)).shadow(Shadow::new().y(8.).blur(24.).color((0, 0, 0, 0.45))),
         SideBehind::Card => panel.background(surface),
-        SideBehind::Liquid => liquid_glass(panel, if s.dock { s.width / 2. } else { 22. }),
+        // Its glass goes round the finished panel, below.
+        SideBehind::Liquid => panel,
     };
     let panel = panel
         // The dock has no room for the logo: it sits in the window's corner instead.
@@ -1151,6 +1162,10 @@ pub fn sidebar(active: Option<NavLink>, ctx: &Ctx) -> Rect {
         .child(item(NavLink::MyList, ICON_LIBRARY, "Library", Route::MyList))
         .child(item(NavLink::Friends, ICON_FRIENDS, "Friends", Route::Friends))
         .child(item(NavLink::Addons, ICON_ADDONS, "Addons", Route::Addons));
+    let panel: Element = match s.behind {
+        SideBehind::Liquid => liquid_glass(panel, if s.dock { s.width / 2. } else { 22. }),
+        _ => panel.into(),
+    };
     let area = rect().position(Position::new_absolute().top(0.).left(0.)).width(Size::px(sidebar_w(ctx))).height(Size::percent(100.));
     if s.dock {
         return area

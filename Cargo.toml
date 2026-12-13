@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Code kept as its own project keeps it (its own lints and tests).
+exclude = ["third_party"]
 
 [workspace.package]
 edition = "2024"

@@ -108,3 +108,4 @@ ADR 0011. Built and released as nightlies, tested on real devices by the user.
   - **Can manage addons:** per profile, on by default. Off: the Addons page shows what's installed, without controls, and the admin addons switch is hidden.
   - **Sync:** profiles and their data sync with the account; the server is unchanged (other profiles' records use a prefixed kind).
 - **Themes:** an Appearance tab in Settings. Each theme is a card with a preview in its colours and layout: built-in ones, then the viewer's own with Edit, Duplicate and Delete. The theme in use and own themes are per profile.
+  - **Liquid Glass:** a built-in theme whose top bar or sidebar, buttons and the title page's panel are glass that bends the page behind them (`glass.rs`, the `liquid-glass` crate kept in `third_party/`). It needs a GPU: on software OpenGL, and in the web version, the theme is painted instead.

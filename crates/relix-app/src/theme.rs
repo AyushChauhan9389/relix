@@ -45,6 +45,8 @@ pub struct Palette {
     pub sidebar: bool,
     /// Home opens with the featured titles slider.
     pub hero: bool,
+    /// Bars, buttons and panels are glass over the page (glass.rs), not painted.
+    pub glass: bool,
 }
 
 const NETFLIX: Palette = Palette {
@@ -64,6 +66,7 @@ const NETFLIX: Palette = Palette {
     top: 100.,
     sidebar: false,
     hero: true,
+    glass: false,
 };
 
 /// Black and greys; Stremio's purple only on Play and progress.
@@ -84,6 +87,7 @@ const STREMIO: Palette = Palette {
     top: 88.,
     sidebar: true,
     hero: false,
+    glass: false,
 };
 
 /// Errors and the 18+ badge, in every look.
@@ -169,6 +173,9 @@ pub struct Custom {
     /// The featured titles slider on Home; unset is the layout's way (top bar: on, sidebar: off).
     #[serde(default)]
     pub hero: Option<bool>,
+    /// Liquid Glass: its bars, buttons and panels are glass (glass.rs). A copy of that theme keeps it.
+    #[serde(default)]
+    pub glass: bool,
 }
 
 /// Text is white everywhere, so the colours behind it stay at most this bright (HSV value).
@@ -183,7 +190,7 @@ impl Custom {
     /// A look's colours, as the starting point of a new theme.
     pub fn of(name: &str, p: &Palette) -> Self {
         let layout = if p.sidebar { Look::Stremio } else { Look::Netflix };
-        Custom { name: name.to_owned(), layout, bg: p.bg, surface: p.surface, raised: p.raised, border: p.border, muted: p.muted, accent: p.accent, cta: p.cta, primary: p.primary, radius: p.radius, nav: String::new(), hero: None }
+        Custom { name: name.to_owned(), layout, bg: p.bg, surface: p.surface, raised: p.raised, border: p.border, muted: p.muted, accent: p.accent, cta: p.cta, primary: p.primary, radius: p.radius, nav: String::new(), hero: None, glass: false }
     }
 
     pub fn palette(&self) -> Palette {
@@ -205,6 +212,7 @@ impl Custom {
             top: base.top,
             sidebar: base.sidebar,
             hero: self.hero(),
+            glass: self.glass,
         }
     }
 
@@ -229,6 +237,13 @@ pub fn built_in() -> Vec<(&'static str, Custom)> {
         ("ocean", nav(dark("Ocean", Look::Netflix, (10, 18, 30), (18, 30, 48), (34, 52, 78), (26, 40, 62), (56, 152, 255)), "liquid")),
         ("forest", nav(dark("Forest", Look::Stremio, (10, 20, 14), (18, 32, 24), (34, 56, 42), (26, 42, 32), (52, 199, 120)), "floating")),
         ("midnight", nav(dark("Midnight", Look::Netflix, (0, 0, 0), (14, 14, 14), (34, 34, 34), (24, 24, 24), (255, 176, 32)), "islands")),
+        // Glass over the artwork: a white Play, everything else clear, rounder corners.
+        ("glass", Custom {
+            glass: true,
+            cta: ((255, 255, 255), (0, 0, 0)),
+            radius: 14.,
+            ..nav(dark("Liquid Glass", Look::Netflix, (8, 10, 16), (20, 24, 34), (44, 50, 64), (30, 35, 48), (10, 132, 255)), "liquid")
+        }),
     ]
 }
 

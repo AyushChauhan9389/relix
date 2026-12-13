@@ -20,6 +20,7 @@ mod downloads_page;
 #[cfg_attr(target_os = "emscripten", path = "web_off/gamepad.rs")]
 mod gamepad;
 mod focus;
+mod glass;
 mod home;
 #[cfg_attr(target_os = "emscripten", path = "web_off/instance.rs")]
 mod instance;
@@ -1323,7 +1324,21 @@ impl Component for Shell {
         // The phone's side menu (home::NavSheet), opened from its top bar.
         let nav_sheet = use_state(|| false);
         let update = ctx.update.read().clone();
-        let look = format!("{}-{:?}", ctx.profile.read(), ctx.theme.read());
+        // The Liquid Glass theme turns to glass once the first frame has shown a GPU draws the
+        // window (glass.rs); pages remount then, as for a change of theme.
+        let gpu = use_state(|| false);
+        #[cfg(not(target_os = "emscripten"))]
+        let gpu_probe = use_hook(|| {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut gpu = gpu;
+            spawn(async move {
+                while let Some(found) = rx.recv().await {
+                    gpu.set(found);
+                }
+            });
+            tx
+        });
+        let look = format!("{}-{:?}-{}", ctx.profile.read(), ctx.theme.read(), gpu.read());
         let locked = *ctx.locked.read();
         // A PIN profile left alone past "Ask for PIN again" goes back to "Who's watching?".
         use_hook({
@@ -1491,6 +1506,11 @@ impl Component for Shell {
             })
             .background(theme::theme().bg)
             .color(Color::WHITE)
+            .map(Some(()), |el, ()| {
+                #[cfg(not(target_os = "emscripten"))]
+                let el = el.child(glass::probe(gpu_probe.clone()));
+                el
+            })
             .child(if locked { rect().expanded().padding(safe).child(profiles::Gate) } else { body })
             .maybe(!locked && !playing && !phone, |el| {
                 el.child(if sidebar { home::sidebar(active, &ctx) } else { home::nav(active, &ctx, size.width < 1000.) }.layer(Layer::OverlayLevel(2)))

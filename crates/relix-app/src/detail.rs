@@ -678,8 +678,6 @@ impl Component for Detail {
             .width(if narrow { Size::fill() } else { Size::px(460.) })
             .height(if phone { Size::auto() } else if narrow { Size::flex(1.) } else { Size::fill() })
             .padding(Gaps::new_all(if phone { 12. } else { 16. }))
-            .corner_radius(12.)
-            .background(theme().panel)
             // Switching episodes / streams (or seasons) slides the new content in.
             // On phones the panel is as tall as its content, so the fade mustn't fill the screen.
             .child({
@@ -687,6 +685,7 @@ impl Component for Detail {
                 fade.fill = !phone;
                 fade.key(format!("{showing_streams}-{current_season:?}-{picked:?}"))
             });
+        let panel_box = panel_face(panel_box);
         let info = info_column(&meta, narrow, *in_list.read(), toggle_list, play_label, on_play, extra);
         // Phones: one column that scrolls as a whole. Wider: info beside (or above) a panel that scrolls itself.
         let content: Element = if phone {
@@ -985,16 +984,14 @@ fn loading_page() -> Rect {
                 .child(Placeholder::new(Size::px(300.), 16.))
                 .child(rect().horizontal().spacing(12.).child(Placeholder::new(Size::px(130.), 44.)).child(Placeholder::new(Size::px(140.), 44.))),
         )
-        .child(
+        .child(panel_face(
             rect()
                 .width(Size::px(460.))
                 .height(Size::fill())
                 .padding(Gaps::new_all(16.))
                 .spacing(8.)
-                .corner_radius(12.)
-                .background(theme().panel)
                 .children((0..6).map(|_| episode())),
-        )
+        ))
 }
 
 /// What playing a stream needs, and what auto-playing the next episode matches on.
@@ -1183,6 +1180,15 @@ fn stream_card(stream: Stream, addon: usize, play: EventHandler<Play>, download:
 
 /// A down arrow into a tray: "Download".
 pub const ICON_DOWNLOAD: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>"#;
+
+/// The finished streams and episodes panel with its face: the theme's dark sheet, or frosted
+/// glass over the artwork in the Liquid Glass theme.
+fn panel_face(el: Rect) -> Element {
+    if crate::glass::on() {
+        return crate::glass::wrap(el, crate::glass::Kind::Panel, 20.);
+    }
+    el.corner_radius(12.).background(theme().panel).into()
+}
 
 /// Sets a page's state from its playback task, which runs on after the page is gone (Back was
 /// pressed under the player, a profile switch): then there is no page left to tell. A plain `set`
